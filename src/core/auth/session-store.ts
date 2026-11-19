@@ -1,0 +1,95 @@
+import crypto from "node:crypto";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import type { CookieJar } from "thu-learn-lib";
+import { ThuError } from "../errors.js";
+
+/**
+ * 本地持久化会话（~/.local/state/thu-cli/sessions.json，权限 0600）。
+ *
+ * learnJar 是 thu-learn-lib (vendored) 的内部 cookie jar 序列化形态：
+ * Record<hostname, Record<cookieName, cookieValue>>，跨进程直接注入还原。
+ */
+export interface StoredSession {
+  version: 1;
+  username?: string;
+  fingerPrint: string;
+  fingerGenPrint?: string;
+  fingerGenPrint3?: string;
+  learnJar: CookieJar;
+  updatedAt: string;
+}
+
+export interface StateDirOptions {
+  /** 测试注入用：覆盖 XDG_STATE_HOME */
+  stateDirOverride?: string;
+}
+
+export function getStateDir(opts?: StateDirOptions): string {
+  if (opts?.stateDirOverride !== undefined) return opts.stateDirOverride;
+  const xdgState = process.env.XDG_STATE_HOME;
+  return path.join(xdgState ?? path.join(os.homedir(), ".local", "state"), "thu-cli");
+}
+
+export function getSessionFilePath(opts?: StateDirOptions): string {
+  return path.join(getStateDir(opts), "sessions.json");
+}
+
+export function generateFingerPrint(): string {
+  return crypto.randomBytes(16).toString("hex");
+}
+
+export function cloneJar(jar: CookieJar): CookieJar {
+  return structuredClone(jar);
+}
+
+export async function loadSession(opts?: StateDirOptions): Promise<StoredSession | null> {
+  try {
+    const raw = await fs.readFile(getSessionFilePath(opts), "utf-8");
+    return JSON.parse(raw) as StoredSession;
+  } catch (err: unknown) {
+    if (
+      err instanceof Error &&
+      err.name === "Error" &&
+      (err as NodeJS.ErrnoException).code === "ENOENT"
+    ) {
+      return null;
+    }
+    throw new ThuError({
+      code: "AUTH_REQUIRED",
+      message: "本地会话文件损坏或无权限读取。",
+      action: "ASK_USER_LOGIN",
+      hint: "请提示用户在终端运行 `thu auth login` 重新建立本地会话。",
+      cause: err,
+    });
+  }
+}
+
+export async function saveSession(session: StoredSession, opts?: StateDirOptions): Promise<void> {
+  const dir = getStateDir(opts);
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+
+  const file = getSessionFilePath(opts);
+  const tmpFile = `${file}.${process.pid}.tmp`;
+  await fs.writeFile(tmpFile, JSON.stringify(session, null, 2), { mode: 0o600 });
+  await fs.chmod(tmpFile, 0o600);
+  await fs.rename(tmpFile, file);
+}
+
+export async function clearSession(opts?: StateDirOptions): Promise<void> {
+  await fs.rm(getSessionFilePath(opts), { force: true });
+}
+
+/** 校验已落盘的会话文件权限是否为 0600（安全验收用）。 */
+export async function assertSessionFileMode(opts?: StateDirOptions): Promise<void> {
+  const stat = await fs.stat(getSessionFilePath(opts));
+  const mode = stat.mode & 0o777;
+  if (mode !== 0o600) {
+    throw new ThuError({
+      code: "INTERNAL_ERROR",
+      message: `会话文件权限异常: ${mode.toString(8)}（应为 600）`,
+      hint: "请运行 `thu auth logout` 后重新登录以修复权限。",
+    });
+  }
+}

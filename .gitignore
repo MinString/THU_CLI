@@ -1,0 +1,8 @@
+node_modules/
+dist/
+coverage/
+vendor/thu-info-lib/
+vendor/thu-learn-lib/node_modules/
+*.log
+.env
+.alma-snapshots/
