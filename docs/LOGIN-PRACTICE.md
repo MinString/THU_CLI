@@ -26,8 +26,6 @@ npm run dev auth login --cookie 'JSESSIONID=...; XSRF-TOKEN=...'
 npm run dev auth login --finger-print '<那串值>'
 ```
 
-## PR 流程待恢复
+## PR 流程（已跑通）
 
-当前 token 无 PR 写权限（能推码不能开 PR）。给一个有 repo 权限的 token：
-https://github.com/settings/tokens/new?scopes=repo
-存到 `~/.config/thu-cli-dev/github.token`（0600）即可，之后所有改动走 PR。
+改动一律：feature 分支 → push → PR → CI 绿 → squash merge（见 PR #1）。
