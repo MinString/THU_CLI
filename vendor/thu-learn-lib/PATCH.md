@@ -12,6 +12,10 @@
 4. `tsdown.config.ts` — `exports: { devExports: true }` → `exports: true`
    （devExports 会把 package.json exports 指回 TS 源码，Node 无法运行）。
 
+5. `src/types.ts` + `src/index.ts` — HelperConfig 新增 `twoFactorHandler?: (fetch) => Promise<string>`：
+   遇到「二次认证」页面时调用（传入内部带 cookie 的 fetch），由外部完成验证码流程并返回
+   最终跳转页 HTML（含 ticket 锚点），login 继续漫游。未提供时保持原 DOUBLE_AUTH 抛错。
+
 ## 同步上游流程
 ```bash
 git clone --depth 1 https://github.com/Harry-Chen/thu-learn-lib.git /tmp/tll

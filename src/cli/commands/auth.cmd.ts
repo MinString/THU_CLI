@@ -15,6 +15,7 @@ import {
 } from "../../core/auth/helper-factory.js";
 import { emitError, emitSuccess } from "../output.js";
 import { promptSecret, promptText } from "../prompt.js";
+import { createTerminalDoubleAuthIO } from "../interactive-2fa.js";
 
 interface AuthLoginOptions {
   username?: string;
@@ -116,6 +117,7 @@ export function registerAuthCommands(program: Command): void {
           username,
           password,
           fingerPrint: opts.fingerPrint,
+          twoFactorIO: createTerminalDoubleAuthIO(),
         });
 
         emitSuccess(
