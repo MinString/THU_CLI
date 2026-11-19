@@ -435,6 +435,7 @@ const addCSRFTokenToUrl = (url, token) => {
 /** the main helper class */
 var Learn2018Helper = class {
 	#provider;
+	#twoFactorHandler;
 	#fetch = makeFetch();
 	#csrfToken = "";
 	#lang = "zh";
@@ -456,6 +457,7 @@ var Learn2018Helper = class {
 	constructor(config) {
 		this.previewFirstPage = config?.generatePreviewUrlForFirstPage ?? true;
 		this.#provider = config?.provider;
+		this.#twoFactorHandler = config?.twoFactorHandler;
 		if (config?.cookieJar) this.#fetch = makeFetch(config.cookieJar);
 	}
 	/** get a reference to the internal cookie jar (for persistence) */
@@ -525,8 +527,11 @@ var Learn2018Helper = class {
 				body: form
 			});
 		}
-		const html = await resp.text();
-		if (html.includes("二次认证")) throw new ApiError("double authentication required");
+		let html = await resp.text();
+		if (html.includes("二次认证")) {
+			if (!this.#twoFactorHandler) throw new ApiError("double authentication required");
+			html = await this.#twoFactorHandler(this.#fetch);
+		}
 		if (html.split("$(\"#c_note\").show();").length - 1 > 3) throw new ApiError("bad credential");
 		const redirectUrl = $(html)("a").attr("href");
 		if (!redirectUrl) throw new ApiError("could not fetch ticket from id.tsinghua.edu.cn");

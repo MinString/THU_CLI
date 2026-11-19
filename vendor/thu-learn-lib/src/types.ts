@@ -13,6 +13,13 @@ export type HelperConfig = {
   provider?: CredentialProvider;
   cookieJar?: CookieJar;
   generatePreviewUrlForFirstPage?: boolean;
+  /**
+   * Invoked when id.tsinghua.edu.cn responds with the double-authentication
+   * (二次认证) page. Receives the internal cookie-carrying fetch; must complete
+   * the 2FA dance and return the HTML at the final redirect URL (which contains
+   * the ticket anchor). If not provided, DOUBLE_AUTH is thrown as before.
+   */
+  twoFactorHandler?: (fetch: Fetch) => Promise<string>;
 };
 
 export enum FailReason {

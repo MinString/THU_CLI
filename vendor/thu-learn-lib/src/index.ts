@@ -78,6 +78,7 @@ export const addCSRFTokenToUrl = (url: string, token: string): string => {
 export class Learn2018Helper {
   public previewFirstPage: boolean;
   readonly #provider?: CredentialProvider;
+  #twoFactorHandler?: NonNullable<HelperConfig['twoFactorHandler']>;
 
   #fetch = makeFetch();
   #csrfToken = '';
@@ -112,6 +113,7 @@ export class Learn2018Helper {
   constructor(config?: HelperConfig) {
     this.previewFirstPage = config?.generatePreviewUrlForFirstPage ?? true;
     this.#provider = config?.provider;
+    this.#twoFactorHandler = config?.twoFactorHandler;
     if (config?.cookieJar) {
       this.#fetch = makeFetch(config.cookieJar);
     }
@@ -212,9 +214,12 @@ export class Learn2018Helper {
       });
     }
 
-    const html = await resp.text();
+    let html = await resp.text();
     if (html.includes('二次认证')) {
-      throw new ApiError(FailReason.DOUBLE_AUTH);
+      if (!this.#twoFactorHandler) {
+        throw new ApiError(FailReason.DOUBLE_AUTH);
+      }
+      html = await this.#twoFactorHandler(this.#fetch);
     }
     if (html.split('$("#c_note").show();').length - 1 > 3) {
       throw new ApiError(FailReason.BAD_CREDENTIAL);
