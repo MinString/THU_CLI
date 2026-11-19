@@ -129,6 +129,14 @@ export function mapLoginError(err: unknown): ThuError {
           hint: "请核对学号与密码后重试。",
           cause: err,
         });
+      case FailReason.NO_CREDENTIAL:
+        return new ThuError({
+          code: "AUTH_REQUIRED",
+          message: "上游要求凭证（会话与信任设备通道均不可用）。",
+          action: "ASK_USER_LOGIN",
+          hint: "请在终端执行 `thu auth login` 用密码建立新会话。",
+          cause: err,
+        });
       case FailReason.ERROR_FETCH_FROM_ID:
       case FailReason.ERROR_ROAMING:
         return new ThuError({
