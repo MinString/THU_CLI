@@ -46,6 +46,8 @@ export default tseslint.config(
     // CLI 入口与测试放宽部分规则
     files: ["src/cli/**", "tests/**"],
     rules: {
+      "@typescript-eslint/require-await": "off",
+      "@typescript-eslint/no-non-null-assertion": "off",
       "@typescript-eslint/no-unsafe-assignment": "off",
       "@typescript-eslint/no-unsafe-member-access": "off",
       "@typescript-eslint/no-unsafe-call": "off",

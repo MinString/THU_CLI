@@ -1,5 +1,6 @@
 import { ApiError, FailReason, Learn2018Helper } from "thu-learn-lib";
 import { ThuError } from "../errors.js";
+import { runDoubleAuth, type DoubleAuthIO } from "./double-auth.js";
 import {
   cloneJar,
   generateFingerPrint,
@@ -54,6 +55,8 @@ export interface LoginCredentials {
   fingerPrint?: string | undefined;
   fingerGenPrint?: string | undefined;
   fingerGenPrint3?: string | undefined;
+  /** 提供后，遇到二次认证时走终端验证码/信任设备流程而不是直接报错。 */
+  twoFactorIO?: DoubleAuthIO | undefined;
 }
 
 /**
@@ -71,6 +74,7 @@ export async function loginLearnWithCredentials(
     params.fingerGenPrint3 ?? existing?.fingerGenPrint3 ?? generateFingerPrint();
   const initialJar = existing ? cloneJar(existing.learnJar) : {};
 
+  const twoFactorIO = params.twoFactorIO;
   const helper = new Learn2018Helper({
     cookieJar: initialJar,
     provider: () => ({
@@ -80,6 +84,12 @@ export async function loginLearnWithCredentials(
       fingerGenPrint,
       fingerGenPrint3,
     }),
+    ...(twoFactorIO
+      ? {
+          twoFactorHandler: (fetch: Parameters<typeof runDoubleAuth>[0]["fetch"]) =>
+            runDoubleAuth({ fetch, io: twoFactorIO, fingerPrint }),
+        }
+      : {}),
   });
 
   try {
