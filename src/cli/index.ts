@@ -4,6 +4,7 @@ import { registerAuthCommands } from "./commands/auth.cmd.js";
 import { registerLearnCommands } from "./commands/learn.cmd.js";
 import { registerInfoCommands } from "./commands/info.cmd.js";
 import { registerNetCommands } from "./commands/net.cmd.js";
+import { registerMcpCommands } from "./commands/mcp.cmd.js";
 
 const program = new Command();
 
@@ -20,6 +21,7 @@ registerAuthCommands(program);
 registerLearnCommands(program);
 registerInfoCommands(program);
 registerNetCommands(program);
+registerMcpCommands(program);
 
 program.parseAsync(process.argv).catch((err: unknown) => {
   process.stderr.write(`[thu:fatal] ${err instanceof Error ? err.stack : String(err)}\n`);
