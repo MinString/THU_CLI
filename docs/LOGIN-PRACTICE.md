@@ -1,31 +1,52 @@
-# 登录实践指引（给 MinString）
+# 登录实践指引
 
-## 一分钟上手
+## 三种登录方式（`thu auth login` 交互选择）
 
 ```bash
 cd ~/THU/THU_CLI
-npm run dev auth login            # 交互式：输入学号 + 密码（输入不回显）
-npm run dev auth status           # 查会话是否存活（会真实探活网络学堂）
-ls -l ~/.local/state/thu-cli/sessions.json   # 应为 -rw------- (0600)
-npm run dev auth logout           # 清除会话
+npm run dev -- auth login
 ```
 
-## 已验证（无需你操心）
-
-- 非 TTY 管道自动 JSON 信封；`auth login` 被 Agent 调用时 fail-fast 返回 exit 3
-- 错误映射：密码错 → exit 2；要 2FA → exit 3 + 提示导入 fingerPrint；验证码 → exit 3 + 提示 `--cookie`
-- 会话文件 0600 / 目录 0700，原子写入
-- fingerPrint 持久化后走 checkSingle 信任设备通道（免密码续期）
-
-## 如果遇到 2FA / 验证码
-
-```bash
-# 浏览器登录 id.tsinghua.edu.cn 后，F12 → Network → 任意请求的 Cookie 头，复制：
-npm run dev auth login --cookie 'JSESSIONID=...; XSRF-TOKEN=...'
-# 若登录请求体里有 fingerPrint 字段：
-npm run dev auth login --finger-print '<那串值>'
+```
+选择登录方式:
+  1) 学号密码登录
+  2) 实名认证扫码登录（国家网络身份认证 APP）
+  3) Passkey 无密码登录（本机已开启）
+  q) 取消
 ```
 
-## PR 流程（已跑通）
+| 方式     | 命令                       | 说明                                             |
+| -------- | -------------------------- | ------------------------------------------------ |
+| 账号密码 | `thu auth login`           | 首次登录；可能触发二次认证（见下）               |
+| 实名扫码 | `thu auth login --qr`      | 「国家网络身份认证」APP 扫码；需先绑定过实名信息 |
+| 无密码   | `thu auth login --passkey` | 本机 Passkey（WebAuthn，注册于密码/扫码登录后）  |
 
-改动一律：feature 分支 → push → PR → CI 绿 → squash merge（见 PR #1）。
+## 二次认证（密码登录时可能触发，全程终端完成）
+
+```
+检测到二次认证，请选择验证方式:
+  1) 清华大学信息服务（企业微信）验证码
+  2) 短信验证（138****1234）
+  3) TOTP 动态验证码
+  q) 放弃登录
+```
+
+选一种 → 收到验证码 → 终端输入 → 询问「信任此设备」→ 默认 Y（之后走 checkSingle 免密免 2FA）。
+协议：`/b/doubleAuth/login`（FIND_APPROACHES / SEND_CODE / VERITY_CODE|VERITY_TOTP_CODE）+ `/b/doubleAuth/personal/saveFinger`。
+
+## Passkey（无密码登录）
+
+密码/扫码登录成功后会自动询问「是否在本机开启 Passkey」。
+开启后 `~/.local/state/thu-cli/passkey.json`（0600）保存 P-256 私钥，签名计数器单调递增。
+协议：`/api/webauthn/login/options` → ES256 断言 → `/api/webauthn/login/verify` → 提交登录表单（`i_pass` = SM2(用户名)）。
+
+## 实名认证扫码协议
+
+`/api/identity/identityVerification_for_login?mode=mode_Login&appId=…&seq=…` 取二维码内容
+→ 终端渲染 ASCII 二维码 → 每 2s `POST /api/identity/check`（最多 120 次 / 4 分钟）
+→ `object` 非 0 即回调 URL → helper 静默漫游进 learn。
+
+## 验收状态
+
+- 61 tests / typecheck / eslint / prettier 全绿，GitHub Actions CI 通过
+- 真实环境已验证：密码登录 + 会话持久化 + Passkey 无密码登录（计数器 1→2 递增）

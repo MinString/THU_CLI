@@ -1,15 +1,22 @@
+import QRCode from "qrcode";
 import type { Command } from "commander";
 import { ThuError } from "../../core/errors.js";
+import { logger } from "../../core/logger.js";
 import {
   clearSession,
   generateFingerPrint,
   getSessionFilePath,
   loadSession,
+  loadPasskeyFile,
   saveSession,
 } from "../../core/auth/session-store.js";
 import {
   createLearnHelperFromSession,
+  enrollPasskeyAfterLogin,
+  type QrLoginIo,
   loginLearnWithCredentials,
+  loginLearnWithPasskey,
+  loginLearnWithQrCode,
   mapLoginError,
   persistLearnJar,
 } from "../../core/auth/helper-factory.js";
@@ -21,6 +28,8 @@ interface AuthLoginOptions {
   username?: string;
   fingerPrint?: string;
   cookie?: string;
+  qr?: boolean;
+  passkey?: boolean;
 }
 interface AuthStatusOptions {
   localOnly?: boolean;
@@ -40,6 +49,43 @@ export function parseCookieHeader(raw: string): Record<string, string> {
   return out;
 }
 
+type LoginMethod = "password" | "qr" | "passkey";
+
+async function promptLoginMethod(hasPasskey: boolean): Promise<LoginMethod | null> {
+  const lines = [
+    "选择登录方式:",
+    "  1) 学号密码登录",
+    "  2) 实名认证扫码登录（国家网络身份认证 APP）",
+  ];
+  if (hasPasskey) lines.push("  3) Passkey 无密码登录（本机已开启）");
+  lines.push("  q) 取消");
+  for (let i = 0; i < 3; i++) {
+    const answer = (await promptText(lines.join("\n") + "\n请选择: ")).toLowerCase();
+    if (answer === "q") return null;
+    if (answer === "1") return "password";
+    if (answer === "2") return "qr";
+    if (answer === "3" && hasPasskey) return "passkey";
+  }
+  return null;
+}
+
+/** 终端版实名认证 IO：stderr 渲染 ASCII 二维码。 */
+function createTerminalSmrzIo(): QrLoginIo {
+  return {
+    async renderQr(content: string): Promise<void> {
+      try {
+        const text = await QRCode.toString(content, { type: "terminal", small: true });
+        process.stderr.write("\n" + text + "\n");
+      } catch (err) {
+        logger.warn(`二维码渲染失败（内容: ${content.slice(0, 60)}…）: ${String(err)}`);
+      }
+    },
+    log(msg: string): void {
+      process.stderr.write(`${msg}\n`);
+    },
+  };
+}
+
 export function registerAuthCommands(program: Command): void {
   const auth = program.command("auth").description("清华统一身份认证与本地会话管理");
 
@@ -49,13 +95,16 @@ export function registerAuthCommands(program: Command): void {
     .option("-u, --username <id>", "学号 / 清华统一认证用户名")
     .option("--finger-print <fp>", "指定受信任的浏览器设备指纹（用于避免重复 2FA）")
     .option("--cookie <rawCookie>", "兜底：导入浏览器中 learn.tsinghua.edu.cn 的 Cookie 字符串")
+    .option("--qr", "实名认证扫码登录（跳过方式选择）")
+    .option("--passkey", "Passkey 无密码登录（跳过方式选择）")
     .addHelpText(
       "after",
       [
         "",
         "示例:",
-        "  $ thu auth login",
-        "  $ thu auth login --finger-print <浏览器抓到的fingerPrint>",
+        "  $ thu auth login                # 交互选择：密码 / 扫码 / Passkey",
+        "  $ thu auth login --qr           # 直接实名认证扫码",
+        "  $ thu auth login --passkey      # 直接 Passkey 无密码登录",
         "  $ thu auth login --cookie 'XSRF-TOKEN=...; JSESSIONID=...'",
       ].join("\n"),
     )
@@ -63,41 +112,7 @@ export function registerAuthCommands(program: Command): void {
       const globalOpts = cmd.optsWithGlobals() as { json?: boolean };
       try {
         if (opts.cookie) {
-          const cookies = parseCookieHeader(opts.cookie);
-          const existing = await loadSession();
-          const username = opts.username ?? existing?.username;
-
-          const session = {
-            version: 1 as const,
-            ...(username ? { username } : {}),
-            fingerPrint: opts.fingerPrint ?? existing?.fingerPrint ?? generateFingerPrint(),
-            learnJar: { [LEARN_HOST]: cookies },
-            updatedAt: new Date().toISOString(),
-          };
-          await saveSession(session);
-
-          // 用导入的 Cookie 实际打一次上游验证有效性
-          const semesters = await (async () => {
-            const { helper } = await createLearnHelperFromSession();
-            try {
-              const list = await helper.getSemesterIdList();
-              await persistLearnJar(session, helper);
-              return list;
-            } catch (err) {
-              throw mapLoginError(err);
-            }
-          })();
-
-          emitSuccess(
-            {
-              logged_in: true,
-              mode: "cookie_import",
-              session_file: getSessionFilePath(),
-              semesters_detected: semesters.length,
-            },
-            { command: "auth.login", json: globalOpts.json },
-            (d) => `Cookie 导入并验证成功（检测到 ${d.semesters_detected} 个学期），会话已保存。`,
-          );
+          await loginWithCookieImport(opts, globalOpts.json);
           return;
         }
 
@@ -110,6 +125,44 @@ export function registerAuthCommands(program: Command): void {
           });
         }
 
+        const hasPasskey = (await loadPasskeyFile()) !== null;
+        const method: LoginMethod | null = opts.qr
+          ? "qr"
+          : opts.passkey
+            ? "passkey"
+            : await promptLoginMethod(hasPasskey);
+        if (!method) return;
+
+        if (method === "qr") {
+          const session = await loginLearnWithQrCode({ io: createTerminalSmrzIo() });
+          await maybeOfferPasskeyEnroll(session);
+          emitSuccess(
+            {
+              logged_in: true,
+              mode: "smrz_qr",
+              session_file: getSessionFilePath(),
+            },
+            { command: "auth.login", json: globalOpts.json },
+            () => "实名认证扫码登录成功，会话已保存。",
+          );
+          return;
+        }
+
+        if (method === "passkey") {
+          const session = await loginLearnWithPasskey();
+          emitSuccess(
+            {
+              logged_in: true,
+              mode: "passkey",
+              username: session.username ?? null,
+              session_file: getSessionFilePath(),
+            },
+            { command: "auth.login", json: globalOpts.json },
+            (d) => `Passkey 登录成功 (${d.username ?? "unknown"})，会话已保存。`,
+          );
+          return;
+        }
+
         const username = opts.username ?? (await promptText("学号/用户名: "));
         const password = await promptSecret("密码: ");
 
@@ -120,6 +173,7 @@ export function registerAuthCommands(program: Command): void {
           twoFactorIO: createTerminalDoubleAuthIO(),
         });
 
+        await maybeOfferPasskeyEnroll(session);
         emitSuccess(
           {
             logged_in: true,
@@ -207,4 +261,74 @@ export function registerAuthCommands(program: Command): void {
         emitError(err, globalOpts.json);
       }
     });
+}
+
+async function loginWithCookieImport(
+  opts: AuthLoginOptions,
+  json: boolean | undefined,
+): Promise<void> {
+  const cookies = parseCookieHeader(opts.cookie ?? "");
+  const existing = await loadSession();
+  const username = opts.username ?? existing?.username;
+
+  const session = {
+    version: 1 as const,
+    ...(username ? { username } : {}),
+    fingerPrint: opts.fingerPrint ?? existing?.fingerPrint ?? generateFingerPrint(),
+    learnJar: { [LEARN_HOST]: cookies },
+    updatedAt: new Date().toISOString(),
+  };
+  await saveSession(session);
+
+  // 用导入的 Cookie 实际打一次上游验证有效性
+  let semesters: string[];
+  try {
+    const { helper } = await createLearnHelperFromSession();
+    semesters = await helper.getSemesterIdList();
+    await persistLearnJar(session, helper);
+  } catch (err) {
+    throw mapLoginError(err);
+  }
+
+  emitSuccess(
+    {
+      logged_in: true,
+      mode: "cookie_import",
+      session_file: getSessionFilePath(),
+      semesters_detected: semesters.length,
+    },
+    { command: "auth.login", json },
+    (d) => `Cookie 导入并验证成功（检测到 ${d.semesters_detected} 个学期），会话已保存。`,
+  );
+}
+
+/** 登录成功后若无本机 Passkey，询问是否开启（失败不阻塞登录）。 */
+async function maybeOfferPasskeyEnroll(session: {
+  username?: string;
+  fingerPrint: string;
+}): Promise<void> {
+  if (!session.username) return;
+  if ((await loadPasskeyFile()) !== null) return;
+  try {
+    const answer = (
+      await promptText("是否在本机开启 Passkey（下次可免密码登录）？[y/N]: ")
+    ).toLowerCase();
+    if (answer !== "y" && answer !== "yes") return;
+    process.stderr.write("正在注册 Passkey…\n");
+    const result = await enrollPasskeyAfterLogin({
+      userId: session.username,
+      fingerPrint: session.fingerPrint,
+    });
+    if (result.enrolled) {
+      process.stderr.write(
+        "✅ Passkey 已开启（~/.local/state/thu-cli/passkey.json，0600）。下次可用 `thu auth login --passkey` 免密码登录。\n",
+      );
+    } else {
+      process.stderr.write(
+        `Passkey 开启未成功（不影响本次登录）: ${result.reason ?? "未知原因"}\n`,
+      );
+    }
+  } catch (err) {
+    process.stderr.write(`Passkey 开启流程异常（不影响本次登录）: ${String(err)}` + "\n");
+  }
 }

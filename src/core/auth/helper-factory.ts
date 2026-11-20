@@ -1,6 +1,9 @@
-import { ApiError, FailReason, Learn2018Helper } from "thu-learn-lib";
+import { ApiError, FailReason, ID_LOGIN, Learn2018Helper } from "thu-learn-lib";
+import type { Fetch } from "thu-learn-lib";
 import { ThuError } from "../errors.js";
 import { runDoubleAuth, type DoubleAuthIO } from "./double-auth.js";
+import { runSmrzLogin } from "./smrz.js";
+import { enrollPasskey, loadPasskey, verifyPasskeyLogin } from "./passkey.js";
 import {
   cloneJar,
   generateFingerPrint,
@@ -73,8 +76,8 @@ export async function loginLearnWithCredentials(
   const fingerGenPrint3 =
     params.fingerGenPrint3 ?? existing?.fingerGenPrint3 ?? generateFingerPrint();
   const initialJar = existing ? cloneJar(existing.learnJar) : {};
-
   const twoFactorIO = params.twoFactorIO;
+
   const helper = new Learn2018Helper({
     cookieJar: initialJar,
     provider: () => ({
@@ -86,7 +89,7 @@ export async function loginLearnWithCredentials(
     }),
     ...(twoFactorIO
       ? {
-          twoFactorHandler: (fetch: Parameters<typeof runDoubleAuth>[0]["fetch"]) =>
+          twoFactorHandler: (fetch: Fetch) =>
             runDoubleAuth({ fetch, io: twoFactorIO, fingerPrint }),
         }
       : {}),
@@ -111,6 +114,127 @@ export async function loginLearnWithCredentials(
   return session;
 }
 
+export interface QrLoginIo {
+  renderQr(content: string): Promise<void>;
+  log(msg: string): void;
+  shouldAbort?(): boolean;
+}
+
+/** 实名认证扫码登录（国家网络身份认证 APP）。 */
+export async function loginLearnWithQrCode(params: {
+  io: QrLoginIo;
+  opts?: StateDirOptions;
+}): Promise<StoredSession> {
+  const existing = await loadSession(params.opts);
+  const fingerPrint = existing?.fingerPrint ?? generateFingerPrint();
+  const fingerGenPrint = existing?.fingerGenPrint ?? generateFingerPrint();
+  const fingerGenPrint3 = existing?.fingerGenPrint3 ?? generateFingerPrint();
+  const deviceName = `thu-cli@${process.env.HOSTNAME ?? "localhost"}`;
+
+  const helper = new Learn2018Helper({
+    cookieJar: existing ? cloneJar(existing.learnJar) : {},
+  });
+  const fetch: Fetch = (url, init) => helper.fetchWithSession(url, init);
+
+  // runSmrzLogin 内部：打开登录页（建会话 + 解析 appId/seq）→ 渲染二维码
+  // → 轮询 /api/identity/check → 成功后 GET 回调 URL 建立登录态。
+  await runSmrzLogin({
+    fetch,
+    loginPageUrl: ID_LOGIN,
+    fingerPrint,
+    fingerGenPrint,
+    fingerGenPrint3,
+    deviceName,
+    renderQr: (content: string) => params.io.renderQr(content),
+    log: (msg: string) => {
+      params.io.log(msg);
+    },
+    ...(params.io.shouldAbort
+      ? {
+          shouldAbort: () => params.io.shouldAbort?.() ?? false,
+        }
+      : {}),
+  });
+  // 回调已建立 ID 会话，用 vendor 的静默通道漫游进 learn
+  await helper.login();
+  await helper.getSemesterIdList(); // 探活
+
+  const session: StoredSession = {
+    version: 1,
+    ...(existing?.username ? { username: existing.username } : {}),
+    fingerPrint,
+    fingerGenPrint,
+    fingerGenPrint3,
+    learnJar: structuredClone(helper.getCookieJar()),
+    updatedAt: new Date().toISOString(),
+  };
+  await saveSession(session, params.opts);
+  return session;
+}
+
+/** Passkey 无密码登录（本机 passkey.json 必须已存在）。 */
+export async function loginLearnWithPasskey(opts?: StateDirOptions): Promise<StoredSession> {
+  const stored = await loadPasskey(opts);
+  if (!stored) {
+    throw new ThuError({
+      code: "AUTH_REQUIRED",
+      message: "本机尚未开启 Passkey。",
+      action: "ASK_USER_LOGIN",
+      hint: "请先用密码（或扫码）登录一次，并在提示时选择开启 Passkey。",
+    });
+  }
+  const existing = await loadSession(opts);
+  const fingerPrint = existing?.fingerPrint ?? generateFingerPrint();
+  const fingerGenPrint = existing?.fingerGenPrint ?? generateFingerPrint();
+  const fingerGenPrint3 = existing?.fingerGenPrint3 ?? generateFingerPrint();
+
+  const helper = new Learn2018Helper({
+    cookieJar: existing ? cloneJar(existing.learnJar) : {},
+  });
+
+  const username = await verifyPasskeyLogin({
+    fetch: (url, init) => helper.fetchWithSession(url, init),
+    stored,
+    fingerPrint,
+    ...(opts ? { stateDir: opts } : {}),
+  });
+  await helper.loginWithPasskey(username, fingerPrint, fingerGenPrint, fingerGenPrint3);
+  await helper.getSemesterIdList();
+
+  const session: StoredSession = {
+    version: 1,
+    username,
+    fingerPrint,
+    fingerGenPrint,
+    fingerGenPrint3,
+    learnJar: structuredClone(helper.getCookieJar()),
+    updatedAt: new Date().toISOString(),
+  };
+  await saveSession(session, opts);
+  return session;
+}
+
+/** 密码/扫码登录成功后注册本机 Passkey（要求 ID 会话已认证）。 */
+export async function enrollPasskeyAfterLogin(params: {
+  userId: string;
+  fingerPrint: string;
+  opts?: StateDirOptions;
+}): Promise<{ enrolled: boolean; reason?: string }> {
+  const { helper } = await createLearnHelperFromSession(params.opts);
+  try {
+    await enrollPasskey({
+      fetch: (url, init) => helper.fetchWithSession(url, init),
+      userId: params.userId,
+      fingerPrint: params.fingerPrint,
+      ...(params.opts ? { stateDir: params.opts } : {}),
+    });
+    return { enrolled: true };
+  } catch (err) {
+    if (err instanceof ThuError) return { enrolled: false, reason: err.message };
+    throw err;
+  }
+}
+
 /** 把上游 ApiError 翻译成 Agent 友好的 ThuError。 */
 export function mapLoginError(err: unknown): ThuError {
   if (err instanceof ApiError) {
@@ -120,7 +244,7 @@ export function mapLoginError(err: unknown): ThuError {
           code: "AUTH_REQUIRED",
           message: "统一认证要求二次验证（2FA）。",
           action: "ASK_USER_LOGIN",
-          hint: "请在浏览器登录 id.tsinghua.edu.cn 并信任此设备，把 fingerPrint 传给 `thu auth login --finger-print`。",
+          hint: "请在登录流程中选择验证方式完成二次认证，或从浏览器导入 fingerPrint。",
           cause: err,
         });
       case FailReason.CAPTCHA_REQUIRED:
@@ -128,7 +252,7 @@ export function mapLoginError(err: unknown): ThuError {
           code: "AUTH_REQUIRED",
           message: "统一认证要求验证码，CLI 无法自动通过。",
           action: "ASK_USER_LOGIN",
-          hint: "改用 `thu auth login --cookie '...'` 从浏览器导入 Cookie。",
+          hint: "改用 `thu auth login --cookie '...'` 从浏览器导入 Cookie，或稍后重试。",
           cause: err,
         });
       case FailReason.BAD_CREDENTIAL:

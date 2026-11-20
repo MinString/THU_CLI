@@ -12,9 +12,9 @@ import { promptText } from "./prompt.js";
 export function buildMenu(approaches: DoubleAuthApproaches): string {
   const lines: string[] = ["检测到二次认证，请选择验证方式:"];
   let i = 1;
-  if (approaches.hasWeChat) lines.push(`  ${i++}) 微信小程序「清华身份通」验证`);
-  if (approaches.phone) lines.push(`  ${i++}) 短信验证码 (${maskPhone(approaches.phone)})`);
-  if (approaches.hasTotp) lines.push(`  ${i++}) 动态口令 (TOTP)`);
+  if (approaches.hasWeChat) lines.push(`  ${i++}) 清华大学信息服务（企业微信）验证`);
+  if (approaches.phone) lines.push(`  ${i++}) 短信验证（${maskPhone(approaches.phone)}）`);
+  if (approaches.hasTotp) lines.push(`  ${i++}) TOTP 动态验证码`);
   lines.push("  q) 放弃登录");
   lines.push("请选择: ");
   return lines.join("\n");
@@ -48,7 +48,7 @@ export function createTerminalDoubleAuthIO(): DoubleAuthIO {
     async enterCode(method) {
       const hint =
         method === "wechat"
-          ? "微信收到的验证码"
+          ? "企业微信（清华大学信息服务）收到的验证码"
           : method === "mobile"
             ? "短信收到的验证码"
             : "动态口令应用显示的验证码";
