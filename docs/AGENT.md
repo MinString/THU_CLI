@@ -1,34 +1,62 @@
-# AGENT.md — thu CLI 快速调用手册（供 AI Agent 阅读）
+# AGENT.md — thu CLI 调用手册（供 AI Agent 阅读）
 
 ## 输出协议
 
 - 非 TTY 管道调用时自动输出**紧凑 JSON 信封**：`{"ok":true,"data":...,"meta":{"command","fetched_at","cached"}}`
-- 失败信封：`{"ok":false,"error":{"code","message","retryable","action","hint"}}`，**退出码即错误类别**（见下表）。
-- stdout 只有 JSON；人读的进度/日志全部在 stderr。可安全地 `thu ... | jq`。
+- 失败信封：`{"ok":false,"error":{"code","message","retryable","action","hint"}}`，**退出码即错误类别**。
+- stdout 只有 JSON；进度/日志全部在 stderr。可安全 `thu ... | jq`。
+- 列表命令支持 `--fields id,title`（字段白名单）与 `--limit N` 压缩上下文。
 
 ## 退出码 → Agent 动作
 
-| Exit | 含义                 | Agent 应做                                  |
-| ---- | -------------------- | ------------------------------------------- |
-| 0    | 成功                 | 读取 data                                   |
-| 1    | 内部错误             | 上报 bug                                    |
-| 2    | 参数/配置错误        | 修正参数或补配置                            |
-| 3    | 需要登录             | **停止重试**，提示人类运行 `thu auth login` |
-| 4    | 不在校园网           | 提醒用户连接校园网/WebVPN                   |
-| 5    | 写操作缺 `--confirm` | 先给用户看 `--dry-run` 结果再确认           |
-| 6    | 限流/超时            | 可退避重试                                  |
-| 7    | 上游改版             | 上报 bug                                    |
+| Exit | 含义                 | Agent 应做                              |
+| ---- | -------------------- | --------------------------------------- |
+| 0    | 成功                 | 读 data                                 |
+| 1    | 内部错误             | 上报 bug                                |
+| 2    | 参数/配置错误        | 修正参数                                |
+| 3    | 需要登录             | **停止重试**，提示人类 `thu auth login` |
+| 4    | 不在校园网           | 提醒连校园网/WebVPN                     |
+| 5    | 写操作缺 `--confirm` | 先看 `--dry-run`                        |
+| 6    | 限流/超时            | 可退避重试                              |
+| 7    | 上游改版/未接入      | 上报 bug（`hint` 里有替代方案）         |
 
-## 常用命令
+## 命令速查
 
 ```bash
-thu auth status          # 会话是否存活
-thu auth login           # 仅限人类 TTY 交互；Agent 调用会得到 exit 3
-thu learn courses --json
-thu learn hw --unsubmitted --due-within 7d
-thu life elec balance
+# 会话
+thu auth status                 # 探活（别用 login，那是人类交互入口）
+thu auth logout
+
+# 网络学堂（真实可用）
+thu learn courses
+thu learn hw --unsubmitted --due-within 7
+thu learn notices --unread --since 2026-11-01
+thu learn files --course 2026-2027-1152226207
+thu learn download <file-id> --out ./docs
+
+# 教务
+thu info semester               # 当前/下一学期
+thu info schedule               # 未接入（exit 7，hint 指向 learn courses）
+
+# 校园网
+thu net status                  # 在线状态、IP、流量（无需登录）
 ```
 
-## Token 压缩
+## MCP（推荐给 Agent）
 
-所有列表命令支持 `--fields id,title,deadline` 与 `--limit N`。
+```bash
+thu mcp serve   # stdio MCP Server
+```
+
+工具：`thu_auth_status` / `thu_learn_courses` / `thu_learn_homework` / `thu_learn_notices`
+/ `thu_learn_files` / `thu_info_semester` / `thu_net_status`
+参数用 snake_case（`course_id` / `unsubmitted_only` / `due_within_days`）。
+
+## 已知未接入（不要在 Agent 流程里依赖）
+
+| 功能                            | 原因                                                    |
+| ------------------------------- | ------------------------------------------------------- |
+| `info schedule` / `info grades` | learn 会话无法漫游 zhjw（需 CAS service 换票或 WebVPN） |
+| `net login` / `net logout`      | srun challenge+密码哈希协议未实现                       |
+| `life card` / `life elec`       | 需独立 CAS 登录会话（card 域 cookie 与 learn 不共享）   |
+| `life washer`                   | 上游 `washer.sdevs.top` 已不可达                        |
