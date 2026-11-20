@@ -34,8 +34,8 @@ export declare enum FailReason {
 }
 export declare class ApiError extends Error {
   reason: FailReason;
-  extra?: unknown;
-  constructor(reason: FailReason, extra?: unknown);
+  extra?: unknown | undefined;
+  constructor(reason: FailReason, extra?: unknown | undefined);
 }
 export declare enum SemesterType {
   FALL = "fall",
@@ -402,6 +402,87 @@ type CookieJar = {
     [key: string]: string;
   };
 };
+export declare const ID_PREFIX = "https://id.tsinghua.edu.cn";
+export declare const LEARN_PREFIX = "https://learn.tsinghua.edu.cn";
+export declare const REGISTRAR_PREFIX = "https://zhjw.cic.tsinghua.edu.cn";
+export declare const ID_LOGIN = "https://id.tsinghua.edu.cn/do/off/ui/auth/login/form/bb5df85216504820be7bba2b0ae1535b/0";
+export declare const ID_LOGOUT = "https://id.tsinghua.edu.cn/logout";
+export declare const ID_LOGIN_CHECK = "https://id.tsinghua.edu.cn/do/off/ui/auth/login/check";
+export declare const ID_LOGIN_CHECK_SINGLE = "https://id.tsinghua.edu.cn/do/off/ui/auth/login/checkSingle";
+export declare const LEARN_AUTH_ROAM: (ticket: string) => string;
+export declare const LEARN_LOGOUT = "https://learn.tsinghua.edu.cn/f/j_spring_security_logout";
+export declare const LEARN_HOMEPAGE: (courseType: CourseType) => "https://learn.tsinghua.edu.cn/f/wlxt/index/course/student/" | "https://learn.tsinghua.edu.cn/f/wlxt/index/course/teacher/";
+export declare const LEARN_STUDENT_COURSE_LIST_PAGE = "https://learn.tsinghua.edu.cn/f/wlxt/index/course/student/";
+export declare const LEARN_SEMESTER_LIST: (courseType: CourseType) => "https://learn.tsinghua.edu.cn/b/kc/v_wlkc_jsb_jbxxb/queryxnxq" | "https://learn.tsinghua.edu.cn/b/wlxt/kc/v_wlkc_xs_xktjb_coassb/queryxnxq";
+export declare const LEARN_CURRENT_SEMESTER = "https://learn.tsinghua.edu.cn/b/kc/zhjw_v_code_xnxq/getCurrentAndNextSemester";
+export declare const LEARN_COURSE_LIST: (semester: string, courseType: CourseType, lang: Language, coCourseIndex: number) => string;
+export declare const LEARN_COURSE_PAGE: (courseID: string, courseType: CourseType) => string;
+export declare const LEARN_COURSE_TIME_LOCATION: (courseID: string) => string;
+export declare const LEARN_FILE_LIST: (courseID: string, courseType: CourseType) => string;
+export declare const LEARN_FILE_CATEGORY_LIST: (courseID: string, courseType: CourseType) => string;
+export declare const LEARN_FILE_LIST_BY_CATEGORY_STUDENT: (courseID: string, categoryId: string) => string;
+export declare const LEARN_FILE_LIST_BY_CATEGORY_TEACHER = "https://learn.tsinghua.edu.cn/b/wlxt/kj/v_kjxxb_wjwjb/teacher/pageList";
+export declare const LEARN_FILE_LIST_BY_CATEGORY_TEACHER_FORM_DATA: (courseID: string, categoryId: string) => FormData;
+export declare const LEARN_FILE_DOWNLOAD: (fileID: string, courseType: CourseType) => string;
+export declare const LEARN_FILE_PREVIEW: (type: ContentType, fileID: string, courseType: CourseType, firstPageOnly?: boolean) => string;
+export declare const LEARN_NOTIFICATION_LIST: (courseType: CourseType, expired: boolean) => string;
+export declare const LEARN_NOTIFICATION_DETAIL: (courseID: string, notificationID: string, courseType: CourseType) => string;
+export declare const LEARN_NOTIFICATION_EDIT: (courseType: CourseType) => string;
+export declare const LEARN_HOMEWORK_LIST_NEW = "https://learn.tsinghua.edu.cn/b/wlxt/kczy/zy/student/zyListWj";
+export declare const LEARN_HOMEWORK_LIST_SUBMITTED = "https://learn.tsinghua.edu.cn/b/wlxt/kczy/zy/student/zyListYjwg";
+export declare const LEARN_HOMEWORK_LIST_GRADED = "https://learn.tsinghua.edu.cn/b/wlxt/kczy/zy/student/zyListYpg";
+export declare const LEARN_HOMEWORK_LIST_EXCELLENT = "https://learn.tsinghua.edu.cn/b/wlxt/kczy/zy/student/yxzylist";
+export declare const LEARN_HOMEWORK_LIST_SOURCE: {
+  url: string;
+  status: {
+    submitted: boolean;
+    graded: boolean;
+  };
+}[];
+export declare const LEARN_HOMEWORK_PAGE: (courseID: string, id: string) => string;
+export declare const LEARN_HOMEWORK_EXCELLENT_PAGE: (courseID: string, id: string) => string;
+export declare const LEARN_HOMEWORK_DETAIL = "https://learn.tsinghua.edu.cn/b/wlxt/kczy/zy/student/detail";
+export declare const LEARN_HOMEWORK_DETAIL_FORM_DATA: (baseId: string) => FormData;
+export declare const LEARN_HOMEWORK_DOWNLOAD: (courseID: string, attachmentID: string) => string;
+export declare const LEARN_HOMEWORK_SUBMIT_PAGE: (courseID: string, id: string) => string;
+export declare const LEARN_HOMEWORK_SUBMIT = "https://learn.tsinghua.edu.cn/b/wlxt/kczy/zy/student/tjzy";
+export declare const LEARN_HOMEWORK_SUBMIT_FORM_DATA: (id: string, content?: string, attachment?: IHomeworkSubmitAttachment, removeAttachment?: boolean) => FormData;
+export declare const LEARN_HOMEWORK_LIST_TEACHER = "https://learn.tsinghua.edu.cn/b/wlxt/kczy/zy/teacher/pageList";
+export declare const LEARN_HOMEWORK_DETAIL_TEACHER: (courseID: string, homeworkID: string) => string;
+export declare const LEARN_DISCUSSION_LIST: (courseID: string, courseType: CourseType) => string;
+export declare const LEARN_DISCUSSION_BOARD_LIST: (courseID: string, courseType: CourseType) => string;
+export declare const LEARN_DISCUSSION_BOARD_LIST_FORM_DATA: (courseID: string) => FormData;
+export declare const LEARN_DISCUSSION_DETAIL: (courseID: string, boardID: string, discussionID: string, courseType: CourseType, tabId?: number) => string;
+export declare const LEARN_QUESTION_LIST_ANSWERED: (courseID: string, courseType: CourseType) => string;
+export declare const LEARN_QUESTION_DETAIL: (courseID: string, questionID: string, courseType: CourseType) => string;
+export declare const LEARN_QNR_LIST_ONGOING = "https://learn.tsinghua.edu.cn/b/wlxt/kcwj/wlkc_wjb/student/pageListWks";
+export declare const LEARN_QNR_LIST_ENDED = "https://learn.tsinghua.edu.cn/b/wlxt/kcwj/wlkc_wjb/student/pageListYjs";
+/** Note: This page is accessible even with an invalid `qnrID` as long as you have access to the given `courseID`. */
+export declare const LEARN_QNR_SUBMIT_PAGE: (courseID: string, qnrID: string, type: QuestionnaireType) => string;
+export declare const LEARN_QNR_DETAIL = "https://learn.tsinghua.edu.cn/b/wlxt/kcwj/wlkc_wjb/student/getWjnr";
+export declare const LEARN_QNR_DETAIL_FORM: (courseID: string, qnrID: string) => FormData;
+export declare const LEARN_STUDENT_LIST = "https://learn.tsinghua.edu.cn/b/wlxt/qz/v_wlkc_qzcyb/xsxx/teacher/pageXsList";
+export declare const LEARN_STUDENT_LIST_FORM_DATA: (courseID: string) => FormData;
+export declare const WebsiteShowLanguage: {
+  zh: string;
+  en: string;
+};
+export declare const LEARN_WEBSITE_LANGUAGE: (lang: Language) => string;
+export declare const LEARN_FAVORITE_ADD: (type: ContentType, id: string) => string;
+export declare const LEARN_FAVORITE_REMOVE: (id: string) => string;
+export declare const LEARN_FAVORITE_LIST: (type?: ContentType) => string;
+export declare const LEARN_FAVORITE_PIN = "https://learn.tsinghua.edu.cn/b/xt/wlkc_xsscb/student/addZd";
+export declare const LEARN_FAVORITE_UNPIN = "https://learn.tsinghua.edu.cn/b/xt/wlkc_xsscb/student/delZd";
+export declare const LEARN_FAVORITE_PIN_UNPIN_FORM_DATA: (id: string) => FormData;
+export declare const LEARN_COMMENT_SET = "https://learn.tsinghua.edu.cn/b/wlxt/xt/wlkc_xsbjb/add";
+export declare const LEARN_COMMENT_SET_FORM_DATA: (type: ContentType, id: string, content: string) => FormData;
+export declare const LEARN_COMMENT_LIST: (type?: ContentType) => string;
+export declare const LEARN_PAGE_LIST_FORM_DATA: (courseID?: string) => FormData;
+export declare const LEARN_SORT_COURSES = "https://learn.tsinghua.edu.cn/b/wlxt/kc/wlkc_kcpxb/addorUpdate";
+export declare const REGISTRAR_TICKET_FORM_DATA: () => FormData;
+export declare const REGISTRAR_TICKET = "https://learn.tsinghua.edu.cn/b/wlxt/common/auth/gnt";
+export declare const REGISTRAR_AUTH: (ticket: string) => string;
+export declare const REGISTRAR_CALENDAR: (startDate: string, endDate: string, graduate?: boolean, callbackName?: string) => string;
 /** add CSRF token to any request URL as parameters */
 export declare const addCSRFTokenToUrl: (url: string, token: string) => string;
 /** the main helper class */
@@ -412,6 +493,8 @@ export declare class Learn2018Helper {
   constructor(config?: HelperConfig);
   /** get a reference to the internal cookie jar (for persistence) */
   getCookieJar(): CookieJar;
+  /** get the internal cookie-carrying fetch (for out-of-band auth flows sharing this session) */
+  getFetch(): Fetch;
   /** fetch CSRF token from helper (invalid after login / re-login), might be '' if not logged in */
   getCSRFToken(): string;
   /** fetch any url using CSRF token and cookie from helper */
@@ -421,6 +504,21 @@ export declare class Learn2018Helper {
   private fetchCSRFToken;
   /** login is necessary if you do not provide a `CredentialProvider` */
   login(username?: string, password?: string, fingerPrint?: string, fingerGenPrint?: string, fingerGenPrint3?: string): Promise<void>;
+  /**
+   * （本地补丁 #6）Passkey 无密码登录：外部已通过 /api/webauthn/login/verify
+   * 完成验证后调用。i_pass 提交的是 SM2(用户名)（学校侧约定，见登录页 webAuthnLogin.js）。
+   */
+  loginWithPasskey(username: string, fingerPrint: string, fingerGenPrint?: string, fingerGenPrint3?: string): Promise<void>;
+  /**
+   * （本地补丁 #7）用内部 cookie 会话请求任意 URL。
+   * 供实名认证二维码、WebAuthn 等外部登录流程共享同一会话。
+   */
+  fetchWithSession(url: string | URL | Request, init?: RequestInit): Promise<Response>;
+  /**
+   * （本地补丁 #6）实名认证扫码：外部轮询拿到回调 URL 后调用。
+   * 先尝试 CSRF 探活（回调可能已直接漫游进 learn），否则按登录响应锚点收尾。
+   */
+  resumeLoginFromUrl(url: string): Promise<void>;
   /** logout (to make everyone happy) */
   logout(all?: boolean): Promise<void>;
   /** get user's name and department */

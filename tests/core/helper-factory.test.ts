@@ -8,7 +8,7 @@ describe("mapLoginError（上游错误 → Agent 契约）", () => {
     expect(err.code).toBe("AUTH_REQUIRED");
     expect(err.exitCode).toBe(3);
     expect(err.action).toBe("ASK_USER_LOGIN");
-    expect(err.hint).toContain("finger-print");
+    expect(err.hint).toContain("fingerPrint");
   });
 
   it("验证码 → 提示走 --cookie 通道", () => {

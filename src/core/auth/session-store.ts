@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { CookieJar } from "thu-learn-lib";
+import type { StoredPasskey } from "./passkey.js";
 import { ThuError } from "../errors.js";
 
 /**
@@ -75,6 +76,11 @@ export async function saveSession(session: StoredSession, opts?: StateDirOptions
   await fs.writeFile(tmpFile, JSON.stringify(session, null, 2), { mode: 0o600 });
   await fs.chmod(tmpFile, 0o600);
   await fs.rename(tmpFile, file);
+}
+
+export async function loadPasskeyFile(opts?: StateDirOptions): Promise<StoredPasskey | null> {
+  const { loadPasskey } = await import("./passkey.js");
+  return loadPasskey(opts);
 }
 
 export async function clearSession(opts?: StateDirOptions): Promise<void> {

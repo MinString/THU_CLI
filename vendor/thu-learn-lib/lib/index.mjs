@@ -2,7 +2,7 @@ import * as cheerio from "cheerio";
 import { Base64 } from "js-base64";
 import { sm2 } from "sm-crypto";
 import { FormData as FormData$1 } from "node-fetch-native";
-import { decodeHTML } from "entities";
+import { decodeHTML as decodeHTML$1 } from "entities";
 // src/cookie.ts
 const redirectStatus = /* @__PURE__ */ new Set([
 	301,
@@ -181,8 +181,8 @@ const CONTENT_TYPE_MK_MAP = {
 function getMkFromType(type) {
 	return `mk_${CONTENT_TYPE_MK_MAP[type] ?? "UNKNOWN"}`;
 }
-function decodeHTML$1(html) {
-	const text = decodeHTML(html ?? "");
+function decodeHTML(html) {
+	const text = decodeHTML$1(html ?? "");
 	return text.startsWith("ÂÃ©e") ? text.slice(5) : text.startsWith("ée") ? text.slice(3) : text.startsWith("ée") ? text.slice(2) : text;
 }
 function trimAndDefine(text) {
@@ -192,7 +192,7 @@ function trimAndDefine(text) {
 }
 function trimAndDecode(text) {
 	const trimmed = trimAndDefine(text);
-	return trimmed === void 0 ? void 0 : decodeHTML$1(trimmed);
+	return trimmed === void 0 ? void 0 : decodeHTML(trimmed);
 }
 const GRADE_LEVEL_MAP = /* @__PURE__ */ new Map([
 	[-100, "checked"],
@@ -235,7 +235,7 @@ function extractJSONPResult(body) {
 function formatFileSize(size) {
 	if (size < 1024) return `${size}B`;
 	if (size < 1048576) return `${(size / 1024).toFixed(2)}K`;
-	if (size < 1073741824) return `${(size / 1024 / 1024).toFixed(2)}M`;
+	if (size < 0x40000000) return `${(size / 1024 / 1024).toFixed(2)}M`;
 	return `${(size / 1024 / 1024 / 1024).toFixed(2)}G`;
 }
 const CONTENT_TYPE_MAP = /* @__PURE__ */ new Map([
@@ -299,6 +299,7 @@ const LEARN_FILE_DOWNLOAD = (fileID, courseType) => `${LEARN_PREFIX}/b/wlxt/kj/w
 const LEARN_FILE_PREVIEW = (type, fileID, courseType, firstPageOnly = false) => `${LEARN_PREFIX}/f/wlxt/kc/wj_wjb/${courseType}/beforePlay?wjid=${fileID}&mk=${getMkFromType(type)}&browser=-1&sfgk=0&pageType=${firstPageOnly ? "first" : "all"}`;
 const LEARN_NOTIFICATION_LIST = (courseType, expired) => `${LEARN_PREFIX}/b/wlxt/kcgg/wlkc_ggb/${courseType === "student" ? "student/pageListXsby" : "teacher/pageListby"}${expired ? "Ygq" : "Wgq"}`;
 const LEARN_NOTIFICATION_DETAIL = (courseID, notificationID, courseType) => courseType === "student" ? `${LEARN_PREFIX}/f/wlxt/kcgg/wlkc_ggb/student/beforeViewXs?wlkcid=${courseID}&id=${notificationID}` : `${LEARN_PREFIX}/f/wlxt/kcgg/wlkc_ggb/teacher/beforeViewJs?wlkcid=${courseID}&id=${notificationID}`;
+const LEARN_NOTIFICATION_EDIT = (courseType) => `${LEARN_PREFIX}/b/wlxt/kcgg/wlkc_ggb/${courseType}/editKcgg`;
 const LEARN_HOMEWORK_LIST_NEW = `${LEARN_PREFIX}/b/wlxt/kczy/zy/student/zyListWj`;
 const LEARN_HOMEWORK_LIST_SUBMITTED = `${LEARN_PREFIX}/b/wlxt/kczy/zy/student/zyListYjwg`;
 const LEARN_HOMEWORK_LIST_GRADED = `${LEARN_PREFIX}/b/wlxt/kczy/zy/student/zyListYpg`;
@@ -334,6 +335,7 @@ const LEARN_HOMEWORK_DETAIL_FORM_DATA = (baseId) => {
 	form.append("id", baseId);
 	return form;
 };
+const LEARN_HOMEWORK_DOWNLOAD = (courseID, attachmentID) => `${LEARN_PREFIX}/b/wlxt/kczy/zy/student/downloadFile/${courseID}/${attachmentID}`;
 const LEARN_HOMEWORK_SUBMIT_PAGE = (courseID, id) => `${LEARN_PREFIX}/f/wlxt/kczy/zy/student/tijiao?wlkcid=${courseID}&xszyid=${id}`;
 const LEARN_HOMEWORK_SUBMIT = `${LEARN_PREFIX}/b/wlxt/kczy/zy/student/tjzy`;
 const LEARN_HOMEWORK_SUBMIT_FORM_DATA = (id, content = "", attachment, removeAttachment = false) => {
@@ -464,6 +466,10 @@ var Learn2018Helper = class {
 	getCookieJar() {
 		return this.#fetch.jar;
 	}
+	/** get the internal cookie-carrying fetch (for out-of-band auth flows sharing this session) */
+	getFetch() {
+		return this.#fetch;
+	}
 	/** fetch CSRF token from helper (invalid after login / re-login), might be '' if not logged in */
 	getCSRFToken() {
 		return this.#csrfToken;
@@ -527,6 +533,13 @@ var Learn2018Helper = class {
 				body: form
 			});
 		}
+		await this.#finishIdLogin(resp);
+	}
+	/**
+	* login() 的公共尾部：二次认证 hook → 锚点 ticket → 漫游进 learn → CSRF 探活。
+	* （本地补丁 #6：供 loginWithPasskey / resumeLoginFromUrl 复用）
+	*/
+	async #finishIdLogin(resp) {
 		let html = await resp.text();
 		if (html.includes("二次认证")) {
 			if (!this.#twoFactorHandler) throw new ApiError("double authentication required");
@@ -538,6 +551,52 @@ var Learn2018Helper = class {
 		const ticket = redirectUrl.split("=").slice(-1)[0];
 		if ((await this.#fetch(LEARN_AUTH_ROAM(ticket))).ok !== true) throw new ApiError("could not roam to learn.tsinghua.edu.cn");
 		await this.fetchCSRFToken();
+	}
+	/**
+	* （本地补丁 #6）Passkey 无密码登录：外部已通过 /api/webauthn/login/verify
+	* 完成验证后调用。i_pass 提交的是 SM2(用户名)（学校侧约定，见登录页 webAuthnLogin.js）。
+	*/
+	async loginWithPasskey(username, fingerPrint, fingerGenPrint, fingerGenPrint3) {
+		try {
+			await this.fetchCSRFToken();
+			return;
+		} catch {}
+		const loginHtml = await (await this.#fetch(ID_LOGIN)).text();
+		if (loginHtml.includes(`$("#c_code").removeClass('hidden');`)) throw new ApiError("captcha required");
+		const sm2publicKey = $(loginHtml)("#sm2publicKey").text().trim();
+		if (!sm2publicKey) throw new ApiError("invalid response", "no sm2 public key on login page");
+		const form = new FormData();
+		form.append("i_user", username);
+		form.append("i_pass", `04${sm2.doEncrypt(username, sm2publicKey)}`);
+		form.append("singleLogin", "on");
+		form.append("fingerPrint", fingerPrint);
+		form.append("fingerGenPrint", fingerGenPrint ?? "");
+		form.append("fingerGenPrint3", fingerGenPrint3 ?? "");
+		form.append("i_captcha", "");
+		const resp = await this.#fetch(ID_LOGIN_CHECK, {
+			method: "POST",
+			body: form
+		});
+		await this.#finishIdLogin(resp);
+	}
+	/**
+	* （本地补丁 #7）用内部 cookie 会话请求任意 URL。
+	* 供实名认证二维码、WebAuthn 等外部登录流程共享同一会话。
+	*/
+	fetchWithSession(url, init) {
+		return this.#fetch(url, init);
+	}
+	/**
+	* （本地补丁 #6）实名认证扫码：外部轮询拿到回调 URL 后调用。
+	* 先尝试 CSRF 探活（回调可能已直接漫游进 learn），否则按登录响应锚点收尾。
+	*/
+	async resumeLoginFromUrl(url) {
+		const resp = await this.#fetch(url);
+		try {
+			await this.fetchCSRFToken();
+			return;
+		} catch {}
+		await this.#finishIdLogin(resp);
 	}
 	/** logout (to make everyone happy) */
 	async logout(all = true) {
@@ -614,9 +673,9 @@ var Learn2018Helper = class {
 				} catch {}
 				return {
 					id: c.wlkcid,
-					name: decodeHTML$1(c.zywkcm),
-					chineseName: decodeHTML$1(c.kcm),
-					englishName: decodeHTML$1(c.ywkcm),
+					name: decodeHTML(c.zywkcm),
+					chineseName: decodeHTML(c.kcm),
+					englishName: decodeHTML(c.ywkcm),
 					timeAndLocation,
 					url: LEARN_COURSE_PAGE(c.wlkcid, courseType),
 					teacherName: c.jsm ?? "",
@@ -668,8 +727,8 @@ var Learn2018Helper = class {
 		return Promise.all(result.map(async (n) => {
 			const notification = {
 				id: n.ggid,
-				content: decodeHTML$1(Base64.decode(n.ggnr ?? "")),
-				title: decodeHTML$1(n.bt),
+				content: decodeHTML(Base64.decode(n.ggnr ?? "")),
+				title: decodeHTML(n.bt),
 				url: LEARN_NOTIFICATION_DETAIL(courseID, n.ggid, courseType),
 				publisher: n.fbrxm,
 				hasRead: n.sfyd === YES,
@@ -697,7 +756,7 @@ var Learn2018Helper = class {
 		else if (Array.isArray(json.object)) result = json.object;
 		const categories = new Map((await this.getFileCategoryList(courseID, courseType)).map((c) => [c.id, c]));
 		return result.map((f) => {
-			const title = decodeHTML$1(f.bt);
+			const title = decodeHTML(f.bt);
 			const fileId = f.wjid;
 			const uploadTime = new Date(f.scsj);
 			const downloadUrl = LEARN_FILE_DOWNLOAD(fileId, courseType);
@@ -707,7 +766,7 @@ var Learn2018Helper = class {
 				fileId,
 				category: categories.get(f.kjflid),
 				title,
-				description: decodeHTML$1(f.ms),
+				description: decodeHTML(f.ms),
 				rawSize: f.wjdx,
 				size: f.fileSize,
 				uploadTime,
@@ -735,7 +794,7 @@ var Learn2018Helper = class {
 		if (json.result !== "success") throw new ApiError("invalid response", json);
 		return (json.object?.rows ?? []).map((c) => ({
 			id: c.kjflid,
-			title: decodeHTML$1(c.bt),
+			title: decodeHTML(c.bt),
 			creationTime: new Date(c.czsj)
 		}));
 	}
@@ -749,7 +808,7 @@ var Learn2018Helper = class {
 			if (json.result !== "success") throw new ApiError("invalid response", json);
 			return (json.object ?? []).map((f) => {
 				const fileId = f[7];
-				const title = decodeHTML$1(f[1]);
+				const title = decodeHTML(f[1]);
 				const rawSize = f[9];
 				const size = formatFileSize(rawSize);
 				const downloadUrl = LEARN_FILE_DOWNLOAD(fileId, courseType);
@@ -758,7 +817,7 @@ var Learn2018Helper = class {
 					id: f[0],
 					fileId,
 					title,
-					description: decodeHTML$1(f[5]),
+					description: decodeHTML(f[5]),
 					rawSize,
 					size,
 					uploadTime: new Date(f[6]),
@@ -788,7 +847,7 @@ var Learn2018Helper = class {
 			})).json();
 			if (json.result !== "success") throw new ApiError("invalid response", json);
 			return (json.object.aaData ?? []).map((f) => {
-				const title = decodeHTML$1(f.bt);
+				const title = decodeHTML(f.bt);
 				const fileId = f.wjid;
 				const uploadTime = new Date(f.scsj);
 				const downloadUrl = LEARN_FILE_DOWNLOAD(fileId, courseType);
@@ -797,7 +856,7 @@ var Learn2018Helper = class {
 					id: f.kjxxid,
 					fileId,
 					title,
-					description: decodeHTML$1(f.ms),
+					description: decodeHTML(f.ms),
 					rawSize: f.wjdx,
 					size: f.fileSize,
 					uploadTime,
@@ -830,8 +889,8 @@ var Learn2018Helper = class {
 			return (json.object?.aaData ?? []).map((d) => ({
 				id: d.zyid,
 				index: d.wz,
-				title: decodeHTML$1(d.bt),
-				description: d.nr ? decodeHTML$1(Base64.decode(d.nr)) : "",
+				title: decodeHTML(d.bt),
+				description: d.nr ? decodeHTML(Base64.decode(d.nr)) : "",
 				publisherId: d.fbr,
 				publishTime: new Date(d.fbsj),
 				startTime: new Date(d.kssj),
@@ -897,7 +956,7 @@ var Learn2018Helper = class {
 			return {
 				id: e.wjid,
 				type,
-				title: decodeHTML$1(e.wjbt),
+				title: decodeHTML(e.wjbt),
 				startTime: new Date(e.kssj),
 				endTime: new Date(e.jssj),
 				uploadTime: new Date(e.scsj),
@@ -920,12 +979,12 @@ var Learn2018Helper = class {
 			index: Number(e.wtbh),
 			type: e.type,
 			required: e.require === YES,
-			title: decodeHTML$1(e.wtbt),
+			title: decodeHTML(e.wtbt),
 			score: e.wtfz ? Number(e.wtfz) : void 0,
 			options: e.list?.map((o) => ({
 				id: o.xxid,
 				index: Number(o.xxbh),
-				title: decodeHTML$1(o.xxbt)
+				title: decodeHTML(o.xxbt)
 			}))
 		}));
 	}
@@ -980,7 +1039,7 @@ var Learn2018Helper = class {
 			return {
 				id: e.ywid,
 				type,
-				title: decodeHTML$1(e.ywbt),
+				title: decodeHTML(e.ywbt),
 				time: type === "discussion" || type === "question" ? new Date(e.tlsj) : new Date(e.ywsj),
 				state: e.ywzt,
 				extra: e.ywbz ?? void 0,
@@ -1042,8 +1101,8 @@ var Learn2018Helper = class {
 				id: e.ywid,
 				type,
 				content: e.bt,
-				contentHTML: decodeHTML$1(e.bznrstring),
-				title: decodeHTML$1(e.ywbt),
+				contentHTML: decodeHTML(e.bznrstring),
+				title: decodeHTML(e.ywbt),
 				semesterId: e.xnxq,
 				courseId: e.wlkcid,
 				commentTime: new Date(e.cjsj),
@@ -1077,7 +1136,7 @@ var Learn2018Helper = class {
 			id: h.xszyid,
 			studentHomeworkId: h.xszyid,
 			baseId: h.zyid,
-			title: decodeHTML$1(h.bt),
+			title: decodeHTML(h.bt),
 			url: LEARN_HOMEWORK_PAGE(h.wlkcid, h.xszyid),
 			deadline: new Date(h.jzsj),
 			lateSubmissionDeadline: h.bjjzsj ? new Date(h.bjjzsj) : void 0,
@@ -1112,7 +1171,7 @@ var Learn2018Helper = class {
 		return (await Promise.all(result.map((h) => ({
 			id: h.xszyid,
 			baseId: h.zyid,
-			title: decodeHTML$1(h.bt),
+			title: decodeHTML(h.bt),
 			url: LEARN_HOMEWORK_EXCELLENT_PAGE(h.wlkcid, h.xszyid),
 			completionType: h.zywcfs,
 			author: {
@@ -1189,7 +1248,7 @@ var Learn2018Helper = class {
 	parseDiscussionBase(d) {
 		return {
 			id: d.id,
-			title: decodeHTML$1(d.bt),
+			title: decodeHTML(d.bt),
 			publisherName: d.fbrxm,
 			publishTime: new Date(d.fbsj),
 			lastReplyTime: new Date(d.zhhfsj),
@@ -1215,4 +1274,4 @@ var Learn2018Helper = class {
 		return this.#lang;
 	}
 };
-export { ApiError, ContentType, CourseType, FailReason, HomeworkCompletionType, HomeworkGradeLevel, HomeworkSubmissionType, Language, Learn2018Helper, QuestionnaireDetailType, QuestionnaireType, SemesterType, addCSRFTokenToUrl };
+export { ApiError, ContentType, CourseType, FailReason, HomeworkCompletionType, HomeworkGradeLevel, HomeworkSubmissionType, ID_LOGIN, ID_LOGIN_CHECK, ID_LOGIN_CHECK_SINGLE, ID_LOGOUT, ID_PREFIX, LEARN_AUTH_ROAM, LEARN_COMMENT_LIST, LEARN_COMMENT_SET, LEARN_COMMENT_SET_FORM_DATA, LEARN_COURSE_LIST, LEARN_COURSE_PAGE, LEARN_COURSE_TIME_LOCATION, LEARN_CURRENT_SEMESTER, LEARN_DISCUSSION_BOARD_LIST, LEARN_DISCUSSION_BOARD_LIST_FORM_DATA, LEARN_DISCUSSION_DETAIL, LEARN_DISCUSSION_LIST, LEARN_FAVORITE_ADD, LEARN_FAVORITE_LIST, LEARN_FAVORITE_PIN, LEARN_FAVORITE_PIN_UNPIN_FORM_DATA, LEARN_FAVORITE_REMOVE, LEARN_FAVORITE_UNPIN, LEARN_FILE_CATEGORY_LIST, LEARN_FILE_DOWNLOAD, LEARN_FILE_LIST, LEARN_FILE_LIST_BY_CATEGORY_STUDENT, LEARN_FILE_LIST_BY_CATEGORY_TEACHER, LEARN_FILE_LIST_BY_CATEGORY_TEACHER_FORM_DATA, LEARN_FILE_PREVIEW, LEARN_HOMEPAGE, LEARN_HOMEWORK_DETAIL, LEARN_HOMEWORK_DETAIL_FORM_DATA, LEARN_HOMEWORK_DETAIL_TEACHER, LEARN_HOMEWORK_DOWNLOAD, LEARN_HOMEWORK_EXCELLENT_PAGE, LEARN_HOMEWORK_LIST_EXCELLENT, LEARN_HOMEWORK_LIST_GRADED, LEARN_HOMEWORK_LIST_NEW, LEARN_HOMEWORK_LIST_SOURCE, LEARN_HOMEWORK_LIST_SUBMITTED, LEARN_HOMEWORK_LIST_TEACHER, LEARN_HOMEWORK_PAGE, LEARN_HOMEWORK_SUBMIT, LEARN_HOMEWORK_SUBMIT_FORM_DATA, LEARN_HOMEWORK_SUBMIT_PAGE, LEARN_LOGOUT, LEARN_NOTIFICATION_DETAIL, LEARN_NOTIFICATION_EDIT, LEARN_NOTIFICATION_LIST, LEARN_PAGE_LIST_FORM_DATA, LEARN_PREFIX, LEARN_QNR_DETAIL, LEARN_QNR_DETAIL_FORM, LEARN_QNR_LIST_ENDED, LEARN_QNR_LIST_ONGOING, LEARN_QNR_SUBMIT_PAGE, LEARN_QUESTION_DETAIL, LEARN_QUESTION_LIST_ANSWERED, LEARN_SEMESTER_LIST, LEARN_SORT_COURSES, LEARN_STUDENT_COURSE_LIST_PAGE, LEARN_STUDENT_LIST, LEARN_STUDENT_LIST_FORM_DATA, LEARN_WEBSITE_LANGUAGE, Language, Learn2018Helper, QuestionnaireDetailType, QuestionnaireType, REGISTRAR_AUTH, REGISTRAR_CALENDAR, REGISTRAR_PREFIX, REGISTRAR_TICKET, REGISTRAR_TICKET_FORM_DATA, SemesterType, WebsiteShowLanguage, addCSRFTokenToUrl };

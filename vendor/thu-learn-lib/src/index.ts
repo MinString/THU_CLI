@@ -124,6 +124,11 @@ export class Learn2018Helper {
     return (this.#fetch as Fetch & { jar: CookieJar }).jar;
   }
 
+  /** get the internal cookie-carrying fetch (for out-of-band auth flows sharing this session) */
+  public getFetch(): Fetch {
+    return this.#fetch;
+  }
+
   /** fetch CSRF token from helper (invalid after login / re-login), might be '' if not logged in */
   public getCSRFToken(): string {
     return this.#csrfToken;
@@ -214,6 +219,14 @@ export class Learn2018Helper {
       });
     }
 
+    await this.#finishIdLogin(resp);
+  }
+
+  /**
+   * login() 的公共尾部：二次认证 hook → 锚点 ticket → 漫游进 learn → CSRF 探活。
+   * （本地补丁 #6：供 loginWithPasskey / resumeLoginFromUrl 复用）
+   */
+  async #finishIdLogin(resp: Response): Promise<void> {
     let html = await resp.text();
     if (html.includes('二次认证')) {
       if (!this.#twoFactorHandler) {
@@ -235,6 +248,62 @@ export class Learn2018Helper {
     if (loginResponse.ok !== true) throw new ApiError(FailReason.ERROR_ROAMING);
 
     await this.fetchCSRFToken();
+  }
+
+  /**
+   * （本地补丁 #6）Passkey 无密码登录：外部已通过 /api/webauthn/login/verify
+   * 完成验证后调用。i_pass 提交的是 SM2(用户名)（学校侧约定，见登录页 webAuthnLogin.js）。
+   */
+  public async loginWithPasskey(
+    username: string,
+    fingerPrint: string,
+    fingerGenPrint?: string,
+    fingerGenPrint3?: string,
+  ): Promise<void> {
+    try {
+      await this.fetchCSRFToken();
+      return;
+    } catch {}
+    const loginForm = await this.#fetch(URLS.ID_LOGIN);
+    const loginHtml = await loginForm.text();
+    if (loginHtml.includes(`$("#c_code").removeClass('hidden');`)) {
+      throw new ApiError(FailReason.CAPTCHA_REQUIRED);
+    }
+    const sm2publicKey = $(loginHtml)('#sm2publicKey').text().trim();
+    if (!sm2publicKey) throw new ApiError(FailReason.INVALID_RESPONSE, 'no sm2 public key on login page');
+
+    const form = new FormData();
+    form.append('i_user', username);
+    form.append('i_pass', `04${sm2.doEncrypt(username, sm2publicKey)}`);
+    form.append('singleLogin', 'on');
+    form.append('fingerPrint', fingerPrint);
+    form.append('fingerGenPrint', fingerGenPrint ?? '');
+    form.append('fingerGenPrint3', fingerGenPrint3 ?? '');
+    form.append('i_captcha', '');
+
+    const resp = await this.#fetch(URLS.ID_LOGIN_CHECK, { method: 'POST', body: form });
+    await this.#finishIdLogin(resp);
+  }
+
+  /**
+   * （本地补丁 #7）用内部 cookie 会话请求任意 URL。
+   * 供实名认证二维码、WebAuthn 等外部登录流程共享同一会话。
+   */
+  public fetchWithSession(url: string | URL | Request, init?: RequestInit): Promise<Response> {
+    return this.#fetch(url, init);
+  }
+
+  /**
+   * （本地补丁 #6）实名认证扫码：外部轮询拿到回调 URL 后调用。
+   * 先尝试 CSRF 探活（回调可能已直接漫游进 learn），否则按登录响应锚点收尾。
+   */
+  public async resumeLoginFromUrl(url: string): Promise<void> {
+    const resp = await this.#fetch(url);
+    try {
+      await this.fetchCSRFToken();
+      return;
+    } catch {}
+    await this.#finishIdLogin(resp);
   }
 
   /** logout (to make everyone happy) */
@@ -1263,3 +1332,4 @@ export class Learn2018Helper {
 
 export * from './types';
 export type { CookieJar } from './cookie';
+export * from './urls';
