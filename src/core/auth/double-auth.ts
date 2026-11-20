@@ -131,10 +131,10 @@ export async function runDoubleAuth(opts: DoubleAuthOptions): Promise<string> {
   if (r2.result !== "success") throw fail(r2.msg || "验证码发送失败");
   io.log(
     method === "wechat"
-      ? "已推送验证请求到微信（清华身份通小程序），请查收验证码"
+      ? "验证码已通过企业微信（清华大学信息服务）发送，请查收"
       : method === "mobile"
         ? `验证码已发送至短信 ${maskPhone(approaches.phone)}`
-        : "请在动态口令应用中查看当前验证码",
+        : "请在动态口令（TOTP）应用中查看当前验证码",
   );
 
   // 4. 输入并校验
