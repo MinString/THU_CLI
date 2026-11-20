@@ -1,0 +1,183 @@
+import type { Command } from "commander";
+import { createLearnHelperFromSession } from "../../core/auth/helper-factory.js";
+import { LearnAdapter } from "../../core/adapters/learn.adapter.js";
+import { emitError, emitSuccess } from "../output.js";
+
+interface GlobalOpts {
+  json?: boolean;
+  fields?: string;
+  limit?: number;
+}
+
+async function withAdapter<T>(fn: (adapter: LearnAdapter) => Promise<T>): Promise<T> {
+  const { helper } = await createLearnHelperFromSession();
+  return fn(new LearnAdapter(helper));
+}
+
+interface CoursesOpts {
+  semester?: string;
+}
+interface HwOpts {
+  course?: string;
+  unsubmitted?: boolean;
+  dueWithin?: string;
+}
+interface NoticesOpts {
+  course?: string;
+  unread?: boolean;
+  since?: string;
+}
+interface FilesOpts {
+  course: string;
+}
+interface DownloadOpts {
+  out: string;
+  course?: string;
+}
+
+export function registerLearnCommands(program: Command): void {
+  const learn = program.command("learn").description("网络学堂（learn.tsinghua.edu.cn）");
+
+  learn
+    .command("courses")
+    .description("课程列表")
+    .option("--semester <id>", "学期 id（默认当前学期）")
+    .action(async (opts: CoursesOpts, cmd) => {
+      const g = cmd.optsWithGlobals() as GlobalOpts;
+      try {
+        const items = await withAdapter((a) => a.listCourses(opts.semester));
+        emitSuccess(
+          items,
+          { command: "learn.courses", json: g.json, fields: g.fields, limit: g.limit },
+          (d) =>
+            [
+              "课程列表:",
+              ...d.map((c) => `  ${c.id}  ${c.name}${c.teacher ? ` (${c.teacher})` : ""}`),
+            ].join("\n"),
+        );
+      } catch (err) {
+        emitError(err, g.json);
+      }
+    });
+
+  learn
+    .command("hw")
+    .description("作业列表（默认全部；可按截止时间过滤）")
+    .option("--course <id>", "只看某个课程")
+    .option("--unsubmitted", "只看未提交")
+    .option("--due-within <days>", "只看 N 天内截止")
+    .action(async (opts: HwOpts, cmd) => {
+      const g = cmd.optsWithGlobals() as GlobalOpts;
+      try {
+        const dueWithin =
+          opts.dueWithin === undefined ? undefined : Number.parseInt(opts.dueWithin, 10);
+        const items = await withAdapter((a) =>
+          a.listHomework({
+            courseId: opts.course,
+            unsubmittedOnly: opts.unsubmitted,
+            dueWithinDays: Number.isFinite(dueWithin) ? dueWithin : undefined,
+          }),
+        );
+        emitSuccess(
+          items,
+          { command: "learn.hw", json: g.json, fields: g.fields, limit: g.limit },
+          (d) =>
+            d.length === 0
+              ? "没有符合条件的作业。"
+              : [
+                  `共 ${d.length} 项作业:`,
+                  ...d.map(
+                    (h) =>
+                      `  [${h.submitted ? "已交" : "未交"}] ${h.course_name} / ${h.title}  截止 ${h.deadline.slice(0, 16).replace("T", " ")}${h.days_left !== null ? `（剩 ${h.days_left} 天）` : ""}`,
+                  ),
+                ].join("\n"),
+        );
+      } catch (err) {
+        emitError(err, g.json);
+      }
+    });
+
+  learn
+    .command("notices")
+    .description("课程公告")
+    .option("--course <id>", "只看某个课程")
+    .option("--unread", "只看未读")
+    .option("--since <iso-date>", "只看该日期之后发布")
+    .action(async (opts: NoticesOpts, cmd) => {
+      const g = cmd.optsWithGlobals() as GlobalOpts;
+      try {
+        const items = await withAdapter((a) =>
+          a.listNotices({
+            courseId: opts.course,
+            unreadOnly: opts.unread,
+            since: opts.since,
+          }),
+        );
+        emitSuccess(
+          items,
+          { command: "learn.notices", json: g.json, fields: g.fields, limit: g.limit },
+          (d) =>
+            d.length === 0
+              ? "没有符合条件的公告。"
+              : [
+                  `共 ${d.length} 条公告:`,
+                  ...d.map(
+                    (n) =>
+                      `  [${n.has_read ? "已读" : "未读"}] ${n.course_name} / ${n.title}  ${n.published_at.slice(0, 10)}`,
+                  ),
+                ].join("\n"),
+        );
+      } catch (err) {
+        emitError(err, g.json);
+      }
+    });
+
+  learn
+    .command("files")
+    .description("课件列表")
+    .requiredOption("--course <id>", "课程 id（先 thu learn courses 查看）")
+    .action(async (opts: FilesOpts, cmd) => {
+      const g = cmd.optsWithGlobals() as GlobalOpts;
+      try {
+        const items = await withAdapter((a) => a.listFiles({ courseId: opts.course }));
+        emitSuccess(
+          items,
+          { command: "learn.files", json: g.json, fields: g.fields, limit: g.limit },
+          (d) =>
+            d.length === 0
+              ? "该课程没有课件。"
+              : [
+                  `共 ${d.length} 个文件:`,
+                  ...d.map(
+                    (f) =>
+                      `  ${f.id}  ${f.title}  ${f.size}${f.category ? `  [${f.category}]` : ""}  ${f.uploaded_at.slice(0, 10)}`,
+                  ),
+                ].join("\n"),
+        );
+      } catch (err) {
+        emitError(err, g.json);
+      }
+    });
+
+  learn
+    .command("download")
+    .description("下载课件")
+    .argument("<file-id>", "文件 id")
+    .requiredOption("--out <dir>", "下载目录")
+    .option("--course <id>", "限定课程（加速定位）")
+    .action(async (fileId: string, opts: DownloadOpts, cmd) => {
+      const g = cmd.optsWithGlobals() as GlobalOpts;
+      try {
+        const result = await withAdapter((a) =>
+          a.downloadFile({ fileId, outDir: opts.out, courseId: opts.course }),
+        );
+        emitSuccess(
+          { path: result.path, bytes: result.bytes },
+          { command: "learn.download", json: g.json },
+          (d) => `已下载 ${d.path}（${String(d.bytes)} 字节）`,
+        );
+      } catch (err) {
+        emitError(err, g.json);
+      }
+    });
+}

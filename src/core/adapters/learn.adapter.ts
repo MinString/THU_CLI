@@ -1,0 +1,319 @@
+import { ThuError } from "../errors.js";
+import type { Learn2018Helper } from "thu-learn-lib";
+import { ContentType, CourseType } from "thu-learn-lib";
+
+/**
+ * 网络学堂 adapter：把 thu-learn-lib 的原始模型归一化成 CLI 契约。
+ * 所有网络学堂相关的上游差异只在这一层处理。
+ */
+
+export interface NormalizedCourse {
+  id: string;
+  name: string;
+  teacher: string;
+  semester_id: string;
+  time: string | null;
+  location: string | null;
+}
+
+export interface NormalizedFile {
+  id: string;
+  course_id: string;
+  course_name: string;
+  title: string;
+  size: string;
+  size_bytes: number;
+  category: string | null;
+  uploaded_at: string;
+  downloadable: boolean;
+}
+
+export interface NormalizedHomework {
+  id: string;
+  course_id: string;
+  course_name: string;
+  title: string;
+  deadline: string;
+  submitted: boolean;
+  graded: boolean;
+  grade: number | null;
+  late_deadline: string | null;
+  /** 距截止的天数（负数=已过期），便于 Agent 判断紧迫度。 */
+  days_left: number | null;
+}
+
+export interface NormalizedNotice {
+  id: string;
+  course_id: string;
+  course_name: string;
+  title: string;
+  publisher: string;
+  published_at: string;
+  has_read: boolean;
+  markdown: string | null;
+}
+
+/** 上游 ApiError 是纯类型（运行时不可 instanceof），用 reason 判别。 */
+function upstreamFailReason(err: unknown): string | undefined {
+  if (err instanceof Error && "reason" in err && typeof err.reason === "string") {
+    return err.reason;
+  }
+  return undefined;
+}
+
+/** 统一把网络学堂上游错误翻译成 ThuError。 */
+export function mapLearnError(err: unknown, operation: string): ThuError {
+  if (err instanceof ThuError) return err;
+  const reason = upstreamFailReason(err);
+  const msg = err instanceof Error ? err.message : String(err);
+
+  if (reason === "not logged in or login timeout" || msg.includes("NOT_LOGGED_IN")) {
+    return new ThuError({
+      code: "AUTH_EXPIRED",
+      message: `网络学堂会话已失效（${operation}）。`,
+      action: "ASK_USER_LOGIN",
+      hint: "请提示用户在终端执行 `thu auth login` 重新认证。",
+      cause: err,
+    });
+  }
+  if (
+    reason === "not implemented" ||
+    reason === "invalid response" ||
+    reason === "could not fetch ticket from id.tsinghua.edu.cn"
+  ) {
+    return new ThuError({
+      code: "UPSTREAM_CHANGED",
+      message: `网络学堂接口异常（${operation}）: ${reason}`,
+      action: "REPORT_BUG",
+      hint: "学校接口可能改版，请检查 vendor/thu-learn-lib 是否有上游更新。",
+      cause: err,
+    });
+  }
+  return new ThuError({
+    code: "UPSTREAM_TIMEOUT",
+    message: `网络学堂请求失败（${operation}）: ${msg}`,
+    action: "RETRY_LATER",
+    hint: "请稍后重试；若持续失败请检查校园网连通性。",
+    retryable: true,
+    cause: err,
+  });
+}
+
+function daysUntil(iso: string): number | null {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return null;
+  return Math.round((t - Date.now()) / 86_400_000);
+}
+
+export class LearnAdapter {
+  constructor(private readonly helper: Learn2018Helper) {}
+
+  async listCourses(semesterId?: string): Promise<NormalizedCourse[]> {
+    try {
+      const semester = semesterId ?? (await this.helper.getCurrentSemester()).id;
+      const courses = await this.helper.getCourseList(semester, CourseType.STUDENT);
+      return courses.map((c) => ({
+        id: c.id,
+        name: c.name,
+        teacher: c.teacherName,
+        semester_id: semester,
+        time: c.timeAndLocation.join(" / ") || null,
+        location: null,
+      }));
+    } catch (err) {
+      throw mapLearnError(err, "courses");
+    }
+  }
+
+  /** 一次拉全部课程的作业（并行，失败降级为部分结果）。 */
+  async listHomework(params: {
+    courseId?: string | undefined;
+    unsubmittedOnly?: boolean | undefined;
+    dueWithinDays?: number | undefined;
+    semesterId?: string | undefined;
+  }): Promise<NormalizedHomework[]> {
+    const courses = await this.listCourses(params.semesterId);
+    const targets = params.courseId ? courses.filter((c) => c.id === params.courseId) : courses;
+    if (params.courseId && targets.length === 0) {
+      throw new ThuError({
+        code: "INVALID_ARGS",
+        message: `未找到课程 ${params.courseId}`,
+        action: "FIX_ARGS",
+        hint: "先用 `thu learn courses` 查看可用的课程 id。",
+      });
+    }
+
+    const perCourse = await Promise.all(
+      targets.map(async (course) => {
+        try {
+          const list = await this.helper.getHomeworkList(course.id, CourseType.STUDENT);
+          return list.map((hw): NormalizedHomework => ({
+            id: hw.id,
+            course_id: course.id,
+            course_name: course.name,
+            title: hw.title,
+            deadline: new Date(hw.deadline).toISOString(),
+            submitted: hw.submitted,
+            graded: hw.graded,
+            grade: hw.grade ?? null,
+            late_deadline: hw.lateSubmissionDeadline
+              ? new Date(hw.lateSubmissionDeadline).toISOString()
+              : null,
+            days_left: daysUntil(new Date(hw.deadline).toISOString()),
+          }));
+        } catch {
+          return []; // 单课程失败不影响整体列表
+        }
+      }),
+    );
+
+    let items = perCourse.flat();
+    if (params.unsubmittedOnly) items = items.filter((i) => !i.submitted);
+    if (typeof params.dueWithinDays === "number") {
+      const limit = params.dueWithinDays;
+      items = items.filter((i) => i.days_left !== null && i.days_left >= 0 && i.days_left <= limit);
+    }
+    return items.sort((a, b) => Date.parse(a.deadline) - Date.parse(b.deadline));
+  }
+
+  async listFiles(params: { courseId: string }): Promise<NormalizedFile[]> {
+    const courses = await this.listCourses();
+    const course = courses.find((c) => c.id === params.courseId);
+    if (!course) {
+      throw new ThuError({
+        code: "INVALID_ARGS",
+        message: `未找到课程 ${params.courseId}`,
+        action: "FIX_ARGS",
+        hint: "先用 `thu learn courses` 查看可用的课程 id。",
+      });
+    }
+    try {
+      const files = await this.helper.getFileList(course.id, CourseType.STUDENT);
+      return files.map((f) => ({
+        id: f.id,
+        course_id: course.id,
+        course_name: course.name,
+        title: f.title,
+        size: f.size,
+        size_bytes: f.rawSize,
+        category: f.category?.title ?? null,
+        uploaded_at: new Date(f.uploadTime).toISOString(),
+        downloadable: Boolean(f.downloadUrl),
+      }));
+    } catch (err) {
+      throw mapLearnError(err, "files");
+    }
+  }
+
+  async listNotices(params: {
+    courseId?: string | undefined;
+    unreadOnly?: boolean | undefined;
+    since?: string | undefined;
+    semesterId?: string | undefined;
+  }): Promise<NormalizedNotice[]> {
+    const courses = await this.listCourses(params.semesterId);
+    const targets = params.courseId ? courses.filter((c) => c.id === params.courseId) : courses;
+
+    const perCourse = await Promise.all(
+      targets.map(async (course) => {
+        try {
+          const list = await this.helper.getNotificationList(course.id, CourseType.STUDENT);
+          return list.map((n): NormalizedNotice => ({
+            id: n.id,
+            course_id: course.id,
+            course_name: course.name,
+            title: n.title,
+            publisher: n.publisher,
+            published_at: new Date(n.publishTime).toISOString(),
+            has_read: n.hasRead,
+            markdown: n.content || null,
+          }));
+        } catch {
+          return [];
+        }
+      }),
+    );
+
+    let items = perCourse.flat();
+    if (params.unreadOnly) items = items.filter((i) => !i.has_read);
+    if (params.since) {
+      const since = Date.parse(params.since);
+      if (!Number.isNaN(since)) items = items.filter((i) => Date.parse(i.published_at) >= since);
+    }
+    return items.sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at));
+  }
+
+  /** 下载单个课件到目录，返回落盘路径。 */
+  async downloadFile(params: {
+    fileId: string;
+    outDir: string;
+    courseId?: string | undefined;
+  }): Promise<{ path: string; bytes: number }> {
+    const courses = await this.listCourses();
+    const targets = params.courseId ? courses.filter((c) => c.id === params.courseId) : courses;
+
+    for (const course of targets) {
+      let files;
+      try {
+        files = await this.helper.getFileList(course.id, CourseType.STUDENT);
+      } catch {
+        continue;
+      }
+      const file = files.find((f) => f.id === params.fileId);
+      if (!file) continue;
+      if (!file.downloadUrl) {
+        throw new ThuError({
+          code: "INVALID_ARGS",
+          message: `课件 ${file.title} 不可下载（可能是外部链接）。`,
+          action: "FIX_ARGS",
+          hint: "该条目没有可下载文件，请用浏览器打开。",
+        });
+      }
+      try {
+        const fs = await import("node:fs/promises");
+        const path = await import("node:path");
+        await fs.mkdir(params.outDir, { recursive: true });
+        const resp = await this.helper.fetchWithSession(file.downloadUrl);
+        if (!resp.ok) {
+          throw new ThuError({
+            code: "UPSTREAM_TIMEOUT",
+            message: `下载失败 HTTP ${resp.status}`,
+            action: "RETRY_LATER",
+            hint: "请稍后重试。",
+          });
+        }
+        const buf = Buffer.from(await resp.arrayBuffer());
+        if (buf.length !== file.rawSize) {
+          throw new ThuError({
+            code: "UPSTREAM_CHANGED",
+            message: `下载字节数不符（期望 ${file.rawSize}，实际 ${buf.length}）`,
+            action: "REPORT_BUG",
+            hint: "文件可能被截断，请重试；若持续请上报。",
+          });
+        }
+        const dest = path.join(params.outDir, file.title);
+        await fs.writeFile(dest, buf);
+        return { path: dest, bytes: buf.length };
+      } catch (err) {
+        throw mapLearnError(err, "downloadFile");
+      }
+    }
+
+    throw new ThuError({
+      code: "INVALID_ARGS",
+      message: `未找到课件 ${params.fileId}`,
+      action: "FIX_ARGS",
+      hint: "先用 `thu learn files --course <id>` 查看可用的文件 id。",
+    });
+  }
+
+  async semesterList(): Promise<string[]> {
+    try {
+      return await this.helper.getSemesterIdList(CourseType.STUDENT);
+    } catch (err) {
+      throw mapLearnError(err, "semesters");
+    }
+  }
+}
+
+export { ContentType, CourseType };
