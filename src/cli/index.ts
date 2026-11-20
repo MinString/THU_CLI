@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { Command } from "commander";
 import { registerAuthCommands } from "./commands/auth.cmd.js";
+import { registerLearnCommands } from "./commands/learn.cmd.js";
 
 const program = new Command();
 
@@ -9,10 +10,12 @@ program
   .description("清华一站式 Agent-First CLI")
   .version("0.1.0")
   .option("--json", "强制以紧凑 JSON 输出（非 TTY 时默认开启）")
-  .option("--debug", "输出 stderr 调试日志")
-  .enablePositionalOptions();
+  .option("--fields <csv>", "字段白名单（压缩 Agent 上下文）")
+  .option("--limit <n>", "限制列表条数", (v: string) => Number.parseInt(v, 10))
+  .option("--debug", "输出 stderr 调试日志");
 
 registerAuthCommands(program);
+registerLearnCommands(program);
 
 program.parseAsync(process.argv).catch((err: unknown) => {
   process.stderr.write(`[thu:fatal] ${err instanceof Error ? err.stack : String(err)}\n`);

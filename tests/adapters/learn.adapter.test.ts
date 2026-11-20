@@ -1,0 +1,222 @@
+import { describe, expect, it } from "vitest";
+import { CourseType, mapLearnError, LearnAdapter } from "../../src/core/adapters/learn.adapter.js";
+import type { Learn2018Helper } from "thu-learn-lib";
+
+/**
+ * LearnAdapter 契约测试：用 mock helper 验证归一化与过滤逻辑，
+ * 不打真实上游（离线可跑，避免风控）。
+ */
+
+function mockHelper(overrides: Partial<Record<string, unknown>> = {}): Learn2018Helper {
+  const base = {
+    getCurrentSemester: async () => ({ id: "2026-2027-1", name: "2026秋" }),
+    getSemesterIdList: async () => ["2026-2027-1"],
+    getCourseList: async () => [
+      {
+        id: "c1",
+        name: "数学分析(1)",
+        teacherName: "张友金",
+        timeAndLocation: ["星期一第3节，二教401"],
+      },
+      { id: "c2", name: "写作与沟通", teacherName: "邓耿", timeAndLocation: [] },
+    ],
+    getHomeworkList: async (courseId: string) => {
+      if (courseId === "c1") {
+        return [
+          {
+            id: "h1",
+            title: "作业1",
+            deadline: new Date(Date.now() + 2 * 86400000),
+            submitted: false,
+            graded: false,
+            grade: null,
+            lateSubmissionDeadline: null,
+          },
+          {
+            id: "h2",
+            title: "作业0",
+            deadline: new Date(Date.now() - 3 * 86400000),
+            submitted: true,
+            graded: true,
+            grade: 95,
+            lateSubmissionDeadline: null,
+          },
+        ];
+      }
+      return [
+        {
+          id: "h3",
+          title: "二稿",
+          deadline: new Date(Date.now() + 5 * 86400000),
+          submitted: false,
+          graded: false,
+          grade: null,
+          lateSubmissionDeadline: null,
+        },
+      ];
+    },
+    getFileList: async () => [
+      {
+        id: "f1",
+        title: "week1.pptx",
+        size: "7.0M",
+        rawSize: 7900527,
+        category: { id: "cat1", title: "week 1" },
+        uploadTime: new Date("2026-11-17T15:47:00Z"),
+        downloadUrl: "https://learn/x",
+      },
+    ],
+    getNotificationList: async (courseId: string) => [
+      {
+        id: `n-${courseId}`,
+        title: "通知",
+        content: "# 内容",
+        hasRead: courseId === "c2",
+        publishTime: new Date("2026-11-19T10:00:00Z"),
+        publisher: "老师",
+      },
+    ],
+    fetchWithSession: async () => new Response(Buffer.alloc(10)),
+  };
+  return { ...base, ...overrides } as unknown as Learn2018Helper;
+}
+
+describe("LearnAdapter 归一化", () => {
+  it("课程列表：timeAndLocation 拼成 time，取当前学期", async () => {
+    const a = new LearnAdapter(mockHelper());
+    const courses = await a.listCourses();
+    expect(courses).toHaveLength(2);
+    expect(courses[0]).toMatchObject({
+      id: "c1",
+      name: "数学分析(1)",
+      teacher: "张友金",
+      semester_id: "2026-2027-1",
+      time: "星期一第3节，二教401",
+    });
+    expect(courses[1]?.time).toBeNull(); // 空数组 → null 而非空串
+  });
+
+  it("作业：按 deadline 升序，days_left 正负正确", async () => {
+    const a = new LearnAdapter(mockHelper());
+    const hw = await a.listHomework({});
+    expect(hw.map((h) => h.title)).toEqual(["作业0", "作业1", "二稿"]);
+    expect(hw[0]?.days_left).toBeLessThan(0); // 已过期
+    expect(hw[0]?.graded).toBe(true);
+    expect(hw[0]?.grade).toBe(95);
+    expect(hw[1]?.days_left).toBeGreaterThanOrEqual(1);
+  });
+
+  it("作业：--unsubmitted 与 --due-within 过滤", async () => {
+    const a = new LearnAdapter(mockHelper());
+    const unsubmitted = await a.listHomework({ unsubmittedOnly: true });
+    expect(unsubmitted.every((h) => !h.submitted)).toBe(true);
+    expect(unsubmitted).toHaveLength(2);
+
+    const soon = await a.listHomework({ dueWithinDays: 3 });
+    expect(soon.map((h) => h.title)).toEqual(["作业1"]); // 3 天内且未过期
+  });
+
+  it("作业：--course 不存在 → INVALID_ARGS / exit 2", async () => {
+    const a = new LearnAdapter(mockHelper());
+    await expect(a.listHomework({ courseId: "nope" })).rejects.toMatchObject({
+      code: "INVALID_ARGS",
+      exitCode: 2,
+    });
+  });
+
+  it("单课程上游失败不影响其它课程（降级空列表）", async () => {
+    const a = new LearnAdapter(
+      mockHelper({
+        getHomeworkList: async (courseId: string) => {
+          if (courseId === "c1") throw new Error("boom");
+          return [
+            {
+              id: "h3",
+              title: "二稿",
+              deadline: new Date(Date.now() + 86400000),
+              submitted: false,
+              graded: false,
+              grade: null,
+              lateSubmissionDeadline: null,
+            },
+          ];
+        },
+      }),
+    );
+    const hw = await a.listHomework({});
+    expect(hw.map((h) => h.id)).toEqual(["h3"]);
+  });
+
+  it("文件：rawSize→size_bytes，category.title→category，downloadUrl→downloadable", async () => {
+    const a = new LearnAdapter(mockHelper());
+    const files = await a.listFiles({ courseId: "c1" });
+    expect(files[0]).toMatchObject({
+      id: "f1",
+      size: "7.0M",
+      size_bytes: 7900527,
+      category: "week 1",
+      downloadable: true,
+      uploaded_at: "2026-11-17T15:47:00.000Z",
+    });
+  });
+
+  it("公告：unreadOnly 过滤 + 按发布时间倒序 + content→markdown", async () => {
+    const a = new LearnAdapter(mockHelper());
+    const unread = await a.listNotices({ unreadOnly: true });
+    expect(unread).toHaveLength(1);
+    expect(unread[0]?.course_name).toBe("数学分析(1)");
+    expect(unread[0]?.markdown).toBe("# 内容");
+
+    const all = await a.listNotices({});
+    expect(all).toHaveLength(2);
+  });
+
+  it("下载：字节数与 rawSize 不符 → UPSTREAM_CHANGED（防截断）", async () => {
+    const a = new LearnAdapter(
+      mockHelper({ fetchWithSession: async () => new Response(Buffer.alloc(5)) }),
+    );
+    const dir = "/tmp/thu-cli-test-dl";
+    await expect(
+      a.downloadFile({ fileId: "f1", outDir: dir, courseId: "c1" }),
+    ).rejects.toMatchObject({
+      code: "UPSTREAM_CHANGED",
+    });
+  });
+});
+
+describe("mapLearnError", () => {
+  it("NOT_LOGGED_IN → AUTH_EXPIRED / exit 3", () => {
+    const err = new Error("x") as Error & { reason: string };
+    err.reason = "not logged in or login timeout";
+    expect(mapLearnError(err, "courses")).toMatchObject({
+      code: "AUTH_EXPIRED",
+      exitCode: 3,
+    });
+  });
+
+  it("invalid response → UPSTREAM_CHANGED / exit 7", () => {
+    const err = new Error("x") as Error & { reason: string };
+    err.reason = "invalid response";
+    expect(mapLearnError(err, "courses")).toMatchObject({
+      code: "UPSTREAM_CHANGED",
+      exitCode: 7,
+    });
+  });
+
+  it("其它 → UPSTREAM_TIMEOUT 且 retryable", () => {
+    const mapped = mapLearnError(new Error("socket hang up"), "courses");
+    expect(mapped.code).toBe("UPSTREAM_TIMEOUT");
+    expect(mapped.retryable).toBe(true);
+  });
+
+  it("ThuError 原样透传", () => {
+    const original = mapLearnError(new Error("boom"), "x");
+    expect(mapLearnError(original, "y")).toBe(original);
+  });
+});
+
+describe("CourseType 常量", () => {
+  it("学生视角为 STUDENT", () => {
+    expect(CourseType.STUDENT).toBeDefined();
+  });
+});
