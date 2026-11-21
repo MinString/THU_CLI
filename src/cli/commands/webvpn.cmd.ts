@@ -1,7 +1,8 @@
 import type { Command } from "commander";
 import { loadSession } from "../../core/auth/session-store.js";
 import { tryEstablishWebVpn } from "../../core/auth/helper-factory.js";
-import { toWebVpnUrl } from "../../core/auth/webvpn.js";
+import { toWebVpnUrl, fetchScheduleViaWebVpn } from "../../core/auth/webvpn.js";
+import { Learn2018Helper } from "thu-learn-lib";
 import { ThuError } from "../../core/errors.js";
 import { emitError, emitSuccess } from "../output.js";
 import { promptSecret, promptText } from "../prompt.js";
@@ -64,10 +65,31 @@ export function registerWebVpnCommands(program: Command): void {
             hint: "请检查密码与网络后重试。",
           });
         }
+
+        // 整条链验证：漫游到教务抓一页课表（有数据 = 教务会话也建立成功）
+        const after = await loadSession();
+        let scheduleOk = false;
+        if (after) {
+          try {
+            const helper = new Learn2018Helper({ cookieJar: structuredClone(after.learnJar) });
+            const text = await fetchScheduleViaWebVpn({
+              fetch: (u, i) => helper.fetchWithSession(u, i),
+              semesterStart: "20260901",
+              semesterEnd: "20270301",
+            });
+            scheduleOk = text.trim().startsWith("m(") && text.includes("nq");
+          } catch {
+            scheduleOk = false;
+          }
+        }
+
         emitSuccess(
-          { established: true },
+          { established: true, schedule_verified: scheduleOk },
           { command: "webvpn.login", json: g.json },
-          () => "WebVPN 会话已建立。",
+          () =>
+            scheduleOk
+              ? "WebVPN 会话已建立，教务课表链路验证通过 ✅（可运行 thu info schedule）"
+              : "WebVPN 会话已建立（教务链路暂未验证通过，可稍后重试 thu info schedule）",
         );
       } catch (err) {
         emitError(err, g.json);

@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   KNOWN_HOST_KEYS,
   WEBVPN_HOST,
+  WEBVPN_JXRL_PREFIX,
+  WEBVPN_ROAMING_URL,
   establishWebVpnSession,
+  fetchScheduleViaWebVpn,
   parseIdLoginPage,
   toWebVpnUrl,
 } from "../../src/core/auth/webvpn.js";
@@ -28,10 +31,10 @@ function mockFetch(handlers: {
 }) {
   const calls: { url: string; method: string }[] = [];
   const state = { ticket: null as string | null };
-  const fetch = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+  const fetch = async (url: string | URL | Request, _init?: RequestInit): Promise<Response> => {
     const urlText = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
-    calls.push({ url: urlText, method: init?.method ?? "GET" });
-    if (urlText === `${WEBVPN_HOST}/login` && (init?.method ?? "GET") === "GET") {
+    calls.push({ url: urlText, method: _init?.method ?? "GET" });
+    if (urlText === `${WEBVPN_HOST}/login` && (_init?.method ?? "GET") === "GET") {
       return new Response(handlers.onEntry?.() ?? LOGIN_HTML, { status: 200 });
     }
     if (urlText.includes("login/check")) {
@@ -162,5 +165,92 @@ describe("toWebVpnUrl", () => {
     expect(() => toWebVpnUrl("not-a-url")).toThrowError(
       expect.objectContaining({ code: "INVALID_ARGS" }),
     );
+  });
+});
+
+describe("fetchScheduleViaWebVpn（教务漫游）", () => {
+  const ROAM_JSON = JSON.stringify({
+    object: {
+      roamingurl: "https://zhjw.cic.tsinghua.edu.cn/portal3rd.do?m=bks_yjkbSearch&amp;x=1",
+    },
+  });
+  const JXRL = `m([{"nq":"2026-09-14","kssj":"08:00","jssj":"09:35","nr":"高代","dd":"二教401","fl":"上课"}])`;
+
+  function mockFetch(responses: Map<string, string>) {
+    const fetch = async (url: string | URL | Request, _init?: RequestInit): Promise<Response> => {
+      const u = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+      const body = responses.get(u) ?? responses.get(u.split("?")[0] ?? u) ?? "";
+      return new Response(body, { status: 200 });
+    };
+    return fetch;
+  }
+
+  it("漫游 → 抓 JSONP 成功", async () => {
+    const responses = new Map<string, string>([
+      [`${WEBVPN_ROAMING_URL}?yyfwid=TEST&machine=p`, ROAM_JSON],
+      [`${WEBVPN_JXRL_PREFIX}20260901&p_end_date=20270301&jsoncallback=m`, JXRL],
+    ]);
+    const text = await fetchScheduleViaWebVpn({
+      fetch: mockFetch(responses),
+      semesterStart: "20260901",
+      semesterEnd: "20270301",
+      yyfwid: "TEST",
+    });
+    expect(text).toBe(JXRL);
+  });
+
+  it("漫游返回非 JSON（会话无效）→ AUTH_REQUIRED", async () => {
+    const responses = new Map<string, string>([
+      [`${WEBVPN_ROAMING_URL}?yyfwid=TEST&machine=p`, "<html>login</html>"],
+    ]);
+    await expect(
+      fetchScheduleViaWebVpn({
+        fetch: mockFetch(responses),
+        semesterStart: "20260901",
+        semesterEnd: "20270301",
+        yyfwid: "TEST",
+      }),
+    ).rejects.toMatchObject({ code: "AUTH_REQUIRED" });
+  });
+
+  it("教务超时页 → AUTH_REQUIRED（提示重新 login）", async () => {
+    const responses = new Map<string, string>([
+      [`${WEBVPN_ROAMING_URL}?yyfwid=TEST&machine=p`, ROAM_JSON],
+      [
+        `${WEBVPN_JXRL_PREFIX}20260901&p_end_date=20270301&jsoncallback=m`,
+        "用户登陆超时或访问内容不存在",
+      ],
+    ]);
+    await expect(
+      fetchScheduleViaWebVpn({
+        fetch: mockFetch(responses),
+        semesterStart: "20260901",
+        semesterEnd: "20270301",
+        yyfwid: "TEST",
+      }),
+    ).rejects.toMatchObject({
+      code: "AUTH_REQUIRED",
+      hint: expect.stringContaining("webvpn login") as string,
+    });
+  });
+
+  it("roamingurl 的 &amp; 被解码、且被转成反代 URL", async () => {
+    const visited: string[] = [];
+    const fetch = async (url: string | URL | Request): Promise<Response> => {
+      const u = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+      visited.push(u);
+      if (u.includes("onlineAppRedirect")) return new Response(ROAM_JSON, { status: 200 });
+      return new Response("", { status: 200 });
+    };
+    await fetchScheduleViaWebVpn({
+      fetch,
+      semesterStart: "20260901",
+      semesterEnd: "20270301",
+      yyfwid: "TEST",
+    });
+    const roamVisit = visited.find((u) => u.includes("portal3rd"));
+    expect(roamVisit).toBeDefined();
+    expect(roamVisit).toContain("x=1"); // &amp; 已解码
+    expect(roamVisit).toContain(WEBVPN_HOST); // 已转反代
   });
 });

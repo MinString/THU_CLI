@@ -1,6 +1,6 @@
 import { ThuError } from "../errors.js";
 import type { Learn2018Helper } from "thu-learn-lib";
-import { toWebVpnUrl } from "../auth/webvpn.js";
+import { fetchScheduleViaWebVpn } from "../auth/webvpn.js";
 
 /**
  * 教务（zhjw / info 门户）adapter。
@@ -84,38 +84,44 @@ export class InfoAdapter {
   }
 
   /**
-   * 课表：优先直连教务，失败则用 WebVPN 反代（需先 `thu webvpn login`）。
-   * 数据源：jxmh_out.do?m=bks_jxrl_all（服务端已剔除放假周，无需自己推周次）。
+   * 课表：先试直连教务（校内网），失败走 WebVPN 漫游（info 换票 → zhjw 会话 → jxmh_out.do）。
+   * 数据源：bks_jxrl_all 返回服务端已剔除放假周的实际上课日，无需自己推周次。
    */
   async schedule(): Promise<NormalizedScheduleItem[]> {
+    const failures: string[] = [];
+
+    // 路径 1：直连（校内网或已有 zhjw 会话）
     const directUrl =
       `https://zhjw.cic.tsinghua.edu.cn/jxmh_out.do?m=bks_jxrl_all` +
       `&p_start_date=${this.rangeStart()}&p_end_date=${this.rangeEnd()}&jsoncallback=m`;
-
-    const attempts = [{ label: "直连", url: directUrl }];
     try {
-      attempts.push({ label: "WebVPN", url: toWebVpnUrl(directUrl) });
-    } catch {
-      // 未收录的 host，跳过 WebVPN 路径
+      const resp = await this.helper.fetchWithSession(directUrl);
+      const items = parseJxrlJsonp(await resp.text());
+      if (items.length > 0) return items;
+      failures.push("直连: 空数据/未登录");
+    } catch (err) {
+      failures.push(`直连: ${err instanceof Error ? err.message : String(err)}`);
     }
 
-    const failures: string[] = [];
-    for (const attempt of attempts) {
-      try {
-        const resp = await this.helper.fetchWithSession(attempt.url);
-        const items = parseJxrlJsonp(await resp.text());
-        if (items.length > 0) return items;
-        failures.push(`${attempt.label}: 空数据`);
-      } catch (err) {
-        failures.push(`${attempt.label}: ${err instanceof Error ? err.message : String(err)}`);
-      }
+    // 路径 2：WebVPN 漫游（需先 thu webvpn login）
+    try {
+      const text = await fetchScheduleViaWebVpn({
+        fetch: (u, i) => this.helper.fetchWithSession(u, i),
+        semesterStart: this.rangeStart(),
+        semesterEnd: this.rangeEnd(),
+      });
+      const items = parseJxrlJsonp(text);
+      if (items.length > 0) return items;
+      failures.push("WebVPN: 空数据");
+    } catch (err) {
+      failures.push(`WebVPN: ${err instanceof Error ? err.message : String(err)}`);
     }
 
     throw new ThuError({
       code: "UPSTREAM_CHANGED",
       message: `教务课表获取失败（${failures.join("；")}）`,
       action: "REPORT_BUG",
-      hint: "校外请先 `thu webvpn login` 建立会话；也可用 `thu learn courses` 获取等价的课程时间地点。",
+      hint: "请先运行 `thu webvpn login`（输入一次密码建立 WebVPN+教务会话）后重试。",
     });
   }
 
