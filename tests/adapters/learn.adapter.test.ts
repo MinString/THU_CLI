@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { CourseType, mapLearnError, LearnAdapter } from "../../src/core/adapters/learn.adapter.js";
+import {
+  CourseType,
+  mapLearnError,
+  LearnAdapter,
+  safeFileName,
+} from "../../src/core/adapters/learn.adapter.js";
 import type { Learn2018Helper } from "thu-learn-lib";
 
 /**
@@ -251,5 +256,42 @@ describe("parseJxrlJsonp（教务课表 JSONP）", () => {
     const { parseJxrlJsonp } = await import("../../src/core/adapters/info.adapter.js");
     const items = parseJxrlJsonp('m([{"nq":"2026-09-14"}])');
     expect(items[0]).toMatchObject({ date: "2026-09-14", title: "", location: "" });
+  });
+});
+
+describe("safeFileName（下载文件名安全）", () => {
+  it.each([
+    ["ppt-week 1", "pptx", "ppt-week 1.pptx"],
+    ["a.pptx", "pdf", "a.pptx"],
+    ["", "pptx", "unnamed.pptx"],
+    ["..", "pptx", "_.pptx"],
+    [".", "pdf", "unnamed.pdf"],
+    ["..\u0000", "pdf", "_.pdf"],
+  ])("%s + %s → %s", (name, ext, expected) => {
+    expect(safeFileName(name, ext)).toBe(expected);
+  });
+
+  it("路径穿越被消除（分隔符与连点被替换，无逃逸可能）", () => {
+    const evil = ["../../etc/passwd", "a/b/c.pdf", "..\\..\\windows\\x", "../x", "/etc/passwd"];
+    for (const name of evil) {
+      const out = safeFileName(name, "pdf");
+      expect(out).not.toContain("/");
+      expect(out).not.toContain("\\");
+      expect(out.includes("..")).toBe(false);
+    }
+    expect(safeFileName("a/b/c.pdf")).toBe("a_b_c.pdf"); // 正常路径分隔符替换后可读
+  });
+
+  it("结果绝不含路径分隔符或 ..  段", () => {
+    for (const evil of ["../x", "..\\x", "/etc/passwd", "a\u0000b", "../../../tmp/x"]) {
+      const out = safeFileName(evil, "pdf");
+      expect(out).not.toContain("/");
+      expect(out).not.toContain("\\");
+      expect(out.includes("..")).toBe(false);
+    }
+  });
+
+  it("控制字符被剔除", () => {
+    expect(safeFileName("a\u0000b\u001fc.pdf", "")).toBe("abc.pdf");
   });
 });
