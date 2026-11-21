@@ -46,6 +46,32 @@ export interface NormalizedHomework {
   attachment: { id: string; name: string; size: string } | null;
 }
 
+export interface NormalizedDiscussion {
+  id: string;
+  course_id: string;
+  course_name: string;
+  title: string;
+  publisher: string;
+  published_at: string;
+  last_reply_by: string;
+  last_reply_at: string;
+  reply_count: number;
+  visit_count: number;
+  url: string;
+}
+
+export interface NormalizedQuestionnaire {
+  id: string;
+  course_id: string;
+  course_name: string;
+  title: string;
+  type: string;
+  start_at: string;
+  end_at: string;
+  submitted_at: string | null;
+  url: string;
+}
+
 export interface NormalizedNotice {
   id: string;
   course_id: string;
@@ -131,6 +157,13 @@ export function safeFileName(name: string, fileType = ""): string {
  * 对"还剩几天交作业"这种提示是错的。这里按日历日差计算：
  * 今天截止 → 0；明天截止 → 1；已过期 → 负数。
  */
+/** 合并多课程结果后按 id 去重（同一份问卷可能出现在多门课里）。 */
+function dedupeById<T extends { id: string }>(items: T[]): T[] {
+  const seen = new Map<string, T>();
+  for (const item of items) if (!seen.has(item.id)) seen.set(item.id, item);
+  return [...seen.values()];
+}
+
 export function daysUntil(iso: string, now: Date = new Date()): number | null {
   const t = Date.parse(iso);
   if (Number.isNaN(t)) return null;
@@ -205,7 +238,7 @@ export class LearnAdapter {
       }),
     );
 
-    let items = perCourse.flat();
+    let items = dedupeById(perCourse.flat());
     if (params.unsubmittedOnly) items = items.filter((i) => !i.submitted);
     if (typeof params.dueWithinDays === "number") {
       const limit = params.dueWithinDays;
@@ -273,7 +306,7 @@ export class LearnAdapter {
       }),
     );
 
-    let items = perCourse.flat();
+    let items = dedupeById(perCourse.flat());
     if (params.unreadOnly) items = items.filter((i) => !i.has_read);
     if (params.since) {
       const since = Date.parse(params.since);
@@ -405,6 +438,76 @@ export class LearnAdapter {
     const dest = path.resolve(params.outDir, safeFileName(attachment.name));
     await fs.writeFile(dest, buf);
     return { path: dest, bytes: buf.length, name: attachment.name };
+  }
+
+  /** 讨论区列表（可按课程过滤）。 */
+  async listDiscussions(params: {
+    courseId?: string | undefined;
+    semesterId?: string | undefined;
+  }): Promise<NormalizedDiscussion[]> {
+    const courses = await this.listCourses(params.semesterId);
+    const targets = params.courseId ? courses.filter((c) => c.id === params.courseId) : courses;
+
+    const perCourse = await Promise.all(
+      targets.map(async (course) => {
+        try {
+          const list = await this.helper.getDiscussionList(course.id, CourseType.STUDENT);
+          return list.map((d): NormalizedDiscussion => ({
+            id: d.id,
+            course_id: course.id,
+            course_name: course.name,
+            title: d.title,
+            publisher: d.publisherName,
+            published_at: new Date(d.publishTime).toISOString(),
+            last_reply_by: d.lastReplierName,
+            last_reply_at: new Date(d.lastReplyTime).toISOString(),
+            reply_count: d.replyCount,
+            visit_count: d.visitCount,
+            url: d.url,
+          }));
+        } catch {
+          return [];
+        }
+      }),
+    );
+    return perCourse
+      .flat()
+      .sort((a, b) => Date.parse(b.last_reply_at) - Date.parse(a.last_reply_at));
+  }
+
+  /** 问卷列表（含未提交的，Agent 最关心这个）。 */
+  async listQuestionnaires(params: {
+    courseId?: string | undefined;
+    unsubmittedOnly?: boolean | undefined;
+    semesterId?: string | undefined;
+  }): Promise<NormalizedQuestionnaire[]> {
+    const courses = await this.listCourses(params.semesterId);
+    const targets = params.courseId ? courses.filter((c) => c.id === params.courseId) : courses;
+
+    const perCourse = await Promise.all(
+      targets.map(async (course) => {
+        try {
+          const list = await this.helper.getQuestionnaireList(course.id);
+          return list.map((q): NormalizedQuestionnaire => ({
+            id: q.id,
+            course_id: course.id,
+            course_name: course.name,
+            title: q.title,
+            type: q.type,
+            start_at: new Date(q.startTime).toISOString(),
+            end_at: new Date(q.endTime).toISOString(),
+            submitted_at: q.submitTime ? new Date(q.submitTime).toISOString() : null,
+            url: q.url,
+          }));
+        } catch {
+          return [];
+        }
+      }),
+    );
+
+    let items = dedupeById(perCourse.flat());
+    if (params.unsubmittedOnly) items = items.filter((q) => q.submitted_at === null);
+    return items.sort((a, b) => Date.parse(a.end_at) - Date.parse(b.end_at));
   }
 
   async semesterList(): Promise<string[]> {

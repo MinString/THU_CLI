@@ -147,6 +147,46 @@ export function createServer(): McpServer {
   );
 
   server.registerTool(
+    "thu_learn_discussions",
+    {
+      title: "网络学堂讨论区",
+      description: "获取讨论区列表（按最后回复时间排序），含回复数与浏览量。",
+      inputSchema: {
+        course_id: z.string().optional().describe("只查某课程"),
+        limit: z.number().optional(),
+      },
+    },
+    async ({ course_id, limit }) => {
+      try {
+        return jsonResult(await learn.discussions({ courseId: course_id, limit }));
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "thu_learn_questionnaires",
+    {
+      title: "网络学堂问卷",
+      description: "获取问卷/调查列表，含是否已提交与截止时间（未提交的排前面）。",
+      inputSchema: {
+        course_id: z.string().optional().describe("只查某课程"),
+        unsubmitted_only: z.boolean().optional().describe("只看未提交"),
+      },
+    },
+    async ({ course_id, unsubmitted_only }) => {
+      try {
+        return jsonResult(
+          await learn.questionnaires({ courseId: course_id, unsubmittedOnly: unsubmitted_only }),
+        );
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
     "thu_info_semester",
     {
       title: "学期信息",

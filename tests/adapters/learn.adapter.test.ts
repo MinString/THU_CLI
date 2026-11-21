@@ -328,3 +328,147 @@ describe("daysUntil（自然日，非 24 小时块）", () => {
     expect(daysUntil("not-a-date", now)).toBeNull();
   });
 });
+
+describe("讨论与问卷", () => {
+  const helper = mockHelper({
+    getDiscussionList: async (courseId: string) =>
+      [
+        {
+          id: "d1",
+          title: "第二章讨论",
+          publisherName: "老师",
+          publishTime: new Date("2026-11-20T08:00:00Z"),
+          lastReplierName: "同学A",
+          lastReplyTime: new Date("2026-11-20T12:00:00Z"),
+          replyCount: 3,
+          visitCount: 42,
+          url: "https://learn/x",
+        },
+        {
+          id: "d2",
+          title: "更早的讨论",
+          publisherName: "老师",
+          publishTime: new Date("2026-11-10T08:00:00Z"),
+          lastReplierName: "同学B",
+          lastReplyTime: new Date("2026-11-11T12:00:00Z"),
+          replyCount: 0,
+          visitCount: 5,
+          url: "https://learn/y",
+        },
+      ].filter((d) => (courseId === "c1" ? true : d.id === "d1")),
+    getQuestionnaireList: async () => [
+      {
+        id: "q1",
+        title: "期中反馈",
+        type: "questionnaire",
+        startTime: new Date("2026-11-15T00:00:00Z"),
+        endTime: new Date("2026-11-30T00:00:00Z"),
+        uploadTime: new Date("2026-11-14T00:00:00Z"),
+        uploaderId: "t1",
+        uploaderName: "老师",
+        submitTime: undefined,
+        isFavorite: false,
+        url: "https://learn/q1",
+      },
+      {
+        id: "q2",
+        title: "已交的问卷",
+        type: "questionnaire",
+        startTime: new Date("2026-11-01T00:00:00Z"),
+        endTime: new Date("2026-11-10T00:00:00Z"),
+        uploadTime: new Date("2026-10-31T00:00:00Z"),
+        uploaderId: "t1",
+        uploaderName: "老师",
+        submitTime: new Date("2026-11-05T00:00:00Z"),
+        isFavorite: false,
+        url: "https://learn/q2",
+      },
+    ],
+  });
+
+  it("讨论：按最后回复倒序，字段归一", async () => {
+    const a = new LearnAdapter(helper);
+    const items = await a.listDiscussions({});
+    expect(items.length).toBeGreaterThan(0);
+    expect((items[0]?.last_reply_at ?? "") >= (items[1]?.last_reply_at ?? "")).toBe(true);
+    expect(items[0]).toMatchObject({
+      course_name: "数学分析(1)",
+      publisher: "老师",
+      reply_count: 3,
+      visit_count: 42,
+    });
+  });
+
+  it("讨论：单课程过滤生效", async () => {
+    const a = new LearnAdapter(helper);
+    const only = await a.listDiscussions({ courseId: "c2" });
+    expect(only.every((d) => d.course_id === "c2")).toBe(true);
+  });
+
+  it("问卷：未提交标记正确，按截止升序", async () => {
+    const a = new LearnAdapter(helper);
+    const items = await a.listQuestionnaires({});
+    expect(items.find((q) => q.id === "q1")?.submitted_at).toBeNull();
+    expect(items.find((q) => q.id === "q2")?.submitted_at).not.toBeNull();
+    expect(Date.parse(items[0]!.end_at) <= Date.parse(items[1]!.end_at)).toBe(true);
+  });
+
+  it("问卷：--unsubmitted 只留未提交", async () => {
+    const a = new LearnAdapter(helper);
+    const items = await a.listQuestionnaires({ unsubmittedOnly: true });
+    expect(items.every((q) => q.submitted_at === null)).toBe(true);
+    expect(items).toHaveLength(1);
+  });
+
+  it("单课程上游失败降级为空数组（不拖垮整体）", async () => {
+    const a = new LearnAdapter(
+      mockHelper({
+        getDiscussionList: async (courseId: string) => {
+          if (courseId === "c1") throw new Error("boom");
+          return [];
+        },
+      }),
+    );
+    await expect(a.listDiscussions({})).resolves.toEqual([]);
+  });
+});
+
+describe("多课程合并去重（真实 bug：同一 id 会重复出现）", () => {
+  const dupHelper = mockHelper({
+    // 每门课都返回同一份作业/问卷（模拟跨课程共享条目）
+    getHomeworkList: async () => [
+      {
+        id: "shared-hw",
+        title: "统一提交作业",
+        deadline: new Date(Date.now() + 2 * 86400000),
+        submitted: false,
+        graded: false,
+        grade: null,
+        lateSubmissionDeadline: null,
+      },
+    ],
+    getNotificationList: async () => [
+      {
+        id: "shared-notice",
+        title: "统一公告",
+        content: "x",
+        hasRead: false,
+        publishTime: new Date("2026-11-20T00:00:00Z"),
+        publisher: "教务",
+      },
+    ],
+  });
+
+  it("作业：同 id 只保留一条", async () => {
+    const a = new LearnAdapter(dupHelper);
+    const hw = await a.listHomework({});
+    expect(hw).toHaveLength(1);
+    expect(hw[0]?.id).toBe("shared-hw");
+  });
+
+  it("公告：同 id 只保留一条", async () => {
+    const a = new LearnAdapter(dupHelper);
+    const notices = await a.listNotices({});
+    expect(notices).toHaveLength(1);
+  });
+});

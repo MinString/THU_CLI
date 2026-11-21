@@ -165,6 +165,63 @@ export function registerLearnCommands(program: Command): void {
     });
 
   learn
+    .command("discussions")
+    .description("讨论区列表（按最后回复排序）")
+    .option("--course <id>", "只看某个课程")
+    .action(async (opts: { course?: string }, cmd) => {
+      const g = cmd.optsWithGlobals() as GlobalOpts;
+      try {
+        const items = await withAdapter((a) => a.listDiscussions({ courseId: opts.course }));
+        emitSuccess(
+          items,
+          { command: "learn.discussions", json: g.json, fields: g.fields, limit: g.limit },
+          (d) =>
+            d.length === 0
+              ? "没有讨论。"
+              : [
+                  `共 ${d.length} 个讨论:`,
+                  ...d.map(
+                    (x) =>
+                      `  ${x.course_name} / ${x.title}  回复 ${String(x.reply_count)}  最后 ${x.last_reply_at.slice(0, 16).replace("T", " ")}`,
+                  ),
+                ].join("\n"),
+        );
+      } catch (err) {
+        emitError(err, g.json);
+      }
+    });
+
+  learn
+    .command("questionnaires")
+    .description("问卷列表（默认全部，--unsubmitted 只看未提交）")
+    .option("--course <id>", "只看某个课程")
+    .option("--unsubmitted", "只看未提交")
+    .action(async (opts: { course?: string; unsubmitted?: boolean }, cmd) => {
+      const g = cmd.optsWithGlobals() as GlobalOpts;
+      try {
+        const items = await withAdapter((a) =>
+          a.listQuestionnaires({ courseId: opts.course, unsubmittedOnly: opts.unsubmitted }),
+        );
+        emitSuccess(
+          items,
+          { command: "learn.questionnaires", json: g.json, fields: g.fields, limit: g.limit },
+          (d) =>
+            d.length === 0
+              ? "没有问卷。"
+              : [
+                  `共 ${d.length} 份问卷:`,
+                  ...d.map(
+                    (x) =>
+                      `  [${x.submitted_at ? "已提交" : "未提交"}] ${x.course_name} / ${x.title}  截止 ${x.end_at.slice(0, 16).replace("T", " ")}`,
+                  ),
+                ].join("\n"),
+        );
+      } catch (err) {
+        emitError(err, g.json);
+      }
+    });
+
+  learn
     .command("files")
     .description("课件列表")
     .requiredOption("--course <id>", "课程 id（先 thu learn courses 查看）")
