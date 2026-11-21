@@ -157,6 +157,31 @@ export function safeFileName(name: string, fileType = ""): string {
  * 对"还剩几天交作业"这种提示是错的。这里按日历日差计算：
  * 今天截止 → 0；明天截止 → 1；已过期 → 负数。
  */
+/**
+ * 公告正文归一化：上游 content 是 HTML（含 <p>/<span>/style），
+ * 直接给 Agent 会浪费大量 token。这里压平成纯文本 + 保留基本结构。
+ * 保留图片链接（！注意：附件图片必需），其余标签剥离。
+ */
+export function htmlToPlainText(html: string): string {
+  return (
+    html
+      // 图片单独保留（Agent 可能需要下载附件图）
+      .replace(/<img[^>]*src="([^"]*)"[^>]*>/gi, "\n[图片] $1\n")
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/(p|div|li|h[1-6]|tr)>/gi, "\n")
+      .replace(/<li[^>]*>/gi, "- ")
+      .replace(/<[^>]+>/g, "") // 其余标签
+      .replace(/&nbsp;/g, " ")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&amp;/g, "&")
+      .replace(/&quot;/g, '"')
+      .replace(/[ \t]+/g, " ")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim()
+  );
+}
+
 /** 合并多课程结果后按 id 去重（同一份问卷可能出现在多门课里）。 */
 function dedupeById<T extends { id: string }>(items: T[]): T[] {
   const seen = new Map<string, T>();
@@ -298,7 +323,7 @@ export class LearnAdapter {
             publisher: n.publisher,
             published_at: new Date(n.publishTime).toISOString(),
             has_read: n.hasRead,
-            markdown: n.content || null,
+            markdown: n.content ? htmlToPlainText(n.content) : null,
           }));
         } catch {
           return [];

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   CourseType,
   daysUntil,
+  htmlToPlainText,
   mapLearnError,
   LearnAdapter,
   safeFileName,
@@ -544,5 +545,36 @@ describe("summarizeHomework（作业汇总）", () => {
     const s = build([]);
     expect(s).toMatchObject({ total: 0, unsubmitted: 0, average_grade: null });
     expect(s.urgent).toEqual([]);
+  });
+});
+
+describe("htmlToPlainText（公告正文清洗）", () => {
+  it("剥离标签、保留文本", () => {
+    expect(htmlToPlainText("<p>你好</p><span>世界</span>")).toBe("你好\n世界");
+  });
+
+  it("块级标签转换为换行", () => {
+    expect(htmlToPlainText("<p>第一段</p><p>第二段</p>")).toBe("第一段\n第二段");
+  });
+
+  it("图片替换为可访问链接（Agent 可能需要下载）", () => {
+    const out = htmlToPlainText('<p><img src="https://learn/x.png" height="10"></p>');
+    expect(out).toContain("[图片] https://learn/x.png");
+  });
+
+  it("实体解码", () => {
+    expect(htmlToPlainText("a&nbsp;b &amp; c &lt;d&gt; &quot;e&quot;")).toBe('a b & c <d> "e"');
+  });
+
+  it("列表项转成 - 前缀", () => {
+    expect(htmlToPlainText("<ul><li>一</li><li>二</li></ul>")).toContain("- 一");
+  });
+
+  it("压缩多余空行与行尾空格", () => {
+    expect(htmlToPlainText("<p>a</p>\n\n\n\n<p>b</p>")).toBe("a\n\nb");
+  });
+
+  it("纯文本原样返回", () => {
+    expect(htmlToPlainText("就是文本")).toBe("就是文本");
   });
 });
