@@ -16,16 +16,18 @@ export class LoginAdapter {
     try {
       const { helper } = await createLearnHelperFromSession();
       await helper.getSemesterIdList();
+      const u = session.username ?? null;
+      const masked = u && u.length > 6 ? `${u.slice(0, 4)}***${u.slice(-2)}` : u;
       return {
         authenticated: true,
-        username: session.username ?? null,
+        username: masked,
         updated_at: session.updatedAt,
         learn: "valid",
       };
     } catch {
       return {
         authenticated: false,
-        username: session.username ?? null,
+        username: null,
         updated_at: session.updatedAt,
         learn: "expired",
       };

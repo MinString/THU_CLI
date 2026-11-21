@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# 项目根目录直接可用：./bin/thu <command>
+# 也支持全局：sudo ln -sf $(pwd)/bin/thu /usr/local/bin/thu
+SOURCE="${BASH_SOURCE[0]}"
+while [ -L "$SOURCE" ]; do DIR0="$(cd -P "$(dirname "$SOURCE")" && pwd)"; SOURCE="$(readlink "$SOURCE")"; [[ $SOURCE != /* ]] && SOURCE="$DIR0/$SOURCE"; done
+DIR="$(cd -P "$(dirname "$SOURCE")/.." && pwd)"
+if [[ -f "$DIR/node_modules/tsx/dist/cli.mjs" ]]; then
+  exec node "$DIR/node_modules/tsx/dist/cli.mjs" "$DIR/src/cli/index.ts" "$@"
+fi
+if [[ -f "$DIR/dist/index.js" ]]; then
+  exec node "$DIR/dist/index.js" "$@"
+fi
+echo "thu: 未找到运行入口。请在仓库根目录运行 npm install && npm run build。" >&2
+exit 2

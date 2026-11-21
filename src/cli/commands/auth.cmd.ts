@@ -170,7 +170,7 @@ export function registerAuthCommands(program: Command): void {
                   session_file: getSessionFilePath(),
                 },
                 { command: "auth.login", json: globalOpts.json },
-                (d) => `Passkey 登录成功 (${d.username ?? "unknown"})，会话已保存。`,
+                (d) => `Passkey 登录成功 (${maskUser(d.username)})，会话已保存。`,
               );
               return;
             }
@@ -199,7 +199,7 @@ export function registerAuthCommands(program: Command): void {
               },
               { command: "auth.login", json: globalOpts.json },
               (d) =>
-                `登录成功 (${d.username ?? "unknown"})，会话已写入 ${d.session_file} (权限 0600)。`,
+                `登录成功 (${maskUser(d.username)})，会话已写入 ${d.session_file} (权限 0600)。`,
             );
             return;
           } catch (err) {
@@ -245,7 +245,7 @@ export function registerAuthCommands(program: Command): void {
               learn: "unchecked",
             },
             { command: "auth.status", json: globalOpts.json },
-            (d) => `本地存在会话 (${d.username ?? "unknown"})，最后更新于 ${d.updated_at}。`,
+            (d) => `本地存在会话 (${maskUser(d.username)})，最后更新于 ${d.updated_at}。`,
           );
           return;
         }
@@ -465,6 +465,12 @@ async function loginWithRetry(opts: AuthLoginOptions): Promise<{
 }
 
 /** 登录成功后若无本机 Passkey，询问是否开启（失败不阻塞登录）。 */
+/** 学号脱敏（本地输出也可能被截图/粘贴到聊天）。 */
+function maskUser(u: string | null | undefined): string {
+  if (!u) return "unknown";
+  return u.length > 6 ? `${u.slice(0, 4)}***${u.slice(-2)}` : "***";
+}
+
 async function maybeOfferPasskeyEnroll(session: {
   username?: string;
   fingerPrint: string;
