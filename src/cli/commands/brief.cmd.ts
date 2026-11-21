@@ -3,7 +3,11 @@ import { createLearnHelperFromSession } from "../../core/auth/helper-factory.js"
 import { LearnAdapter } from "../../core/adapters/learn.adapter.js";
 import { InfoAdapter } from "../../core/adapters/info.adapter.js";
 import { NetAdapter } from "../../core/adapters/net.adapter.js";
-import { coursesOnWeekday, teachingWeekOf } from "../../core/adapters/schedule-parse.js";
+import {
+  coursesOnWeekday,
+  termPhaseOf,
+  teachingWeekOf,
+} from "../../core/adapters/schedule-parse.js";
 import { emitError, emitSuccess } from "../output.js";
 
 interface GlobalOpts {
@@ -20,6 +24,7 @@ export interface BriefData {
   weekday: string;
   semester: { id: string; name: string; start: string; end: string } | null;
   teaching_week: number | null;
+  term_phase: "teaching" | "exam" | "break" | "before" | "after";
   today_courses: { course_name: string; period: number; location: string; weeks: string }[];
   homework: {
     total: number;
@@ -45,6 +50,7 @@ export async function collectBrief(): Promise<BriefData> {
     weekday: `星期${WEEKDAY_CN[((now.getDay() + 6) % 7) + 1] ?? ""}`,
     semester: null,
     teaching_week: null,
+    term_phase: "teaching",
     today_courses: [],
     homework: null,
     unread_notices: null,
@@ -63,6 +69,7 @@ export async function collectBrief(): Promise<BriefData> {
   if (semesterRes.status === "fulfilled") {
     brief.semester = semesterRes.value;
     brief.teaching_week = teachingWeekOf(semesterRes.value.start, semesterRes.value.end, now);
+    brief.term_phase = termPhaseOf(semesterRes.value.start, semesterRes.value.end, now);
   } else {
     errors.push(`学期信息: ${describe(semesterRes.reason)}`);
   }
@@ -140,7 +147,11 @@ export function formatBrief(b: BriefData): string {
     lines.push(`学期: ${b.semester.name}  ${week}`);
   }
 
-  lines.push(`课程: ${b.today_courses.length === 0 ? "今天没有课 🎉" : ""}`);
+  lines.push(
+    b.term_phase === "teaching"
+      ? `课程: ${b.today_courses.length === 0 ? "今天没有课 🎉" : ""}`
+      : "课程: 非教学周，无课",
+  );
   for (const c of b.today_courses) {
     lines.push(
       `  ${String(c.period).padStart(2)} 节  ${c.course_name}  @${c.location}  (${c.weeks})`,
