@@ -40,6 +40,8 @@ export interface NormalizedHomework {
   late_deadline: string | null;
   /** 距截止的天数（负数=已过期），便于 Agent 判断紧迫度。 */
   days_left: number | null;
+  /** 教师附的作业文档。 */
+  attachment: { id: string; name: string; size: string } | null;
 }
 
 export interface NormalizedNotice {
@@ -160,6 +162,9 @@ export class LearnAdapter {
               ? new Date(hw.lateSubmissionDeadline).toISOString()
               : null,
             days_left: daysUntil(new Date(hw.deadline).toISOString()),
+            attachment: hw.attachment
+              ? { id: hw.attachment.id, name: hw.attachment.name, size: hw.attachment.size }
+              : null,
           }));
         } catch {
           return []; // 单课程失败不影响整体列表
@@ -305,6 +310,59 @@ export class LearnAdapter {
       action: "FIX_ARGS",
       hint: "先用 `thu learn files --course <id>` 查看可用的文件 id。",
     });
+  }
+
+  /** 下载某次作业的附件（教师发的题目文档）。 */
+  async downloadHomeworkAttachment(params: {
+    homeworkId: string;
+    courseId: string;
+    outDir: string;
+  }): Promise<{ path: string; bytes: number; name: string }> {
+    let list;
+    try {
+      list = await this.helper.getHomeworkList(params.courseId, CourseType.STUDENT);
+    } catch (err) {
+      throw mapLearnError(err, "homework");
+    }
+    const hw = list.find((h) => h.id === params.homeworkId);
+    if (!hw) {
+      throw new ThuError({
+        code: "INVALID_ARGS",
+        message: `未找到作业 ${params.homeworkId}`,
+        action: "FIX_ARGS",
+        hint: "先用 `thu learn hw --course <id>` 查看作业列表与 id。",
+      });
+    }
+    const attachment = hw.attachment;
+    if (!attachment?.downloadUrl) {
+      throw new ThuError({
+        code: "INVALID_ARGS",
+        message: `作业「${hw.title}」没有可下载的附件。`,
+        action: "FIX_ARGS",
+        hint: "该作业没有教师附件（或附件是外部链接）。",
+      });
+    }
+    const fs = await import("node:fs/promises");
+    const path = await import("node:path");
+    await fs.mkdir(params.outDir, { recursive: true });
+    let resp: Response;
+    try {
+      resp = await this.helper.fetchWithSession(attachment.downloadUrl);
+    } catch (err) {
+      throw mapLearnError(err, "downloadHomeworkAttachment");
+    }
+    if (!resp.ok) {
+      throw new ThuError({
+        code: "UPSTREAM_TIMEOUT",
+        message: `附件下载失败 HTTP ${resp.status}`,
+        action: "RETRY_LATER",
+        hint: "请稍后重试。",
+      });
+    }
+    const buf = Buffer.from(await resp.arrayBuffer());
+    const dest = path.join(params.outDir, attachment.name);
+    await fs.writeFile(dest, buf);
+    return { path: dest, bytes: buf.length, name: attachment.name };
   }
 
   async semesterList(): Promise<string[]> {
