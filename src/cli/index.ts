@@ -7,6 +7,7 @@ import { registerNetCommands } from "./commands/net.cmd.js";
 import { registerMcpCommands } from "./commands/mcp.cmd.js";
 import { registerWebVpnCommands } from "./commands/webvpn.cmd.js";
 import { registerBriefCommand } from "./commands/brief.cmd.js";
+import { registerLifeCommands } from "./commands/life.cmd.js";
 
 const program = new Command();
 
@@ -26,6 +27,7 @@ registerNetCommands(program);
 registerMcpCommands(program);
 registerWebVpnCommands(program);
 registerBriefCommand(program);
+registerLifeCommands(program);
 
 program.parseAsync(process.argv).catch((err: unknown) => {
   process.stderr.write(`[thu:fatal] ${err instanceof Error ? err.stack : String(err)}\n`);

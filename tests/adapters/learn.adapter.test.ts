@@ -629,3 +629,55 @@ describe("downloadCourseFiles 的筛选逻辑", () => {
     expect(files[0]?.file_type).toBeUndefined();
   });
 });
+
+describe("parseJieliStatus（捷利洗衣机状态串）", () => {
+  it("工作中 + 剩余时间", async () => {
+    const { parseJieliStatus } = await import("../../src/core/adapters/life.adapter.js");
+    const r = parseJieliStatus("状态:运转 剩余时间:27分钟 更新时间:2026-11-21 22:33:05");
+    expect(r).toMatchObject({
+      status: "working",
+      eta_minutes: 27,
+      update_time: "2026-11-21 22:33:05",
+    });
+  });
+
+  it("待机（无剩余时间）", async () => {
+    const { parseJieliStatus } = await import("../../src/core/adapters/life.adapter.js");
+    const r = parseJieliStatus("状态:待机 更新时间:2026-11-21 22:24:02");
+    expect(r).toMatchObject({ status: "idle", eta_minutes: -1 });
+  });
+
+  it("未知状态串不崩溃", async () => {
+    const { parseJieliStatus } = await import("../../src/core/adapters/life.adapter.js");
+    expect(parseJieliStatus("").status).toBe("unknown");
+    expect(parseJieliStatus("乱七八糟").status).toBe("unknown");
+  });
+});
+
+describe("decryptCardResponse（校园卡 AES-ECB）", () => {
+  it("密文太短返回 null", async () => {
+    const { decryptCardResponse } = await import("../../src/core/adapters/life.adapter.js");
+    expect(decryptCardResponse("abc")).toBeNull();
+  });
+
+  it("乱数据返回 null 不崩溃", async () => {
+    const { decryptCardResponse } = await import("../../src/core/adapters/life.adapter.js");
+    expect(decryptCardResponse("0123456789abcdef" + "!!!!not-base64!!!!")).toBeNull();
+  });
+
+  it("合法 AES-ECB 密文能解出 JSON", async () => {
+    const crypto = await import("node:crypto");
+    const { decryptCardResponse } = await import("../../src/core/adapters/life.adapter.js");
+    const key = Buffer.from("0123456789abcdef");
+    const payload = JSON.stringify({ success: true, resultData: { balance: 3941 } });
+    const cipher = crypto.createCipheriv("aes-128-ecb", key, null);
+    const encrypted = Buffer.concat([cipher.update(Buffer.from(payload)), cipher.final()]).toString(
+      "base64",
+    );
+    // 服务端格式：key(16字符) + base64 密文
+    const data = "0123456789abcdef" + encrypted;
+    const out = decryptCardResponse(data) as { success: boolean; resultData: { balance: number } };
+    expect(out.success).toBe(true);
+    expect(out.resultData.balance).toBe(3941);
+  });
+});

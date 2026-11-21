@@ -1,0 +1,386 @@
+/**
+ * 校园生活模块：洗衣机（washer）+ 宿舍电费（elec）+ 校园卡（card）。
+ *
+ * 数据源（2026-11-21 实测）：
+ * - washer: 捷利 api.cleverschool.cn（63 栋楼，真实状态）+ 海尔 yshz-user.haier-ioc.com
+ *   （`washer.sdevs.top` 已死，thu-info-app 现在用多 provider）
+ * - elec: m.myhome.tsinghua.edu.cn（家园漫游链，weixin_student_electricity_search.aspx）
+ * - card: card.tsinghua.edu.cn（独立 CAS hash eea30cbe…，AES-ECB 响应，密钥在密文前 16 字符）
+ */
+
+// ---------- 洗衣机 ----------
+
+export type WasherStatus = "idle" | "working" | "error" | "offline" | "standby" | "unknown";
+
+export interface WasherDevice {
+  name: string;
+  type: string;
+  floor: string;
+  status: WasherStatus;
+  /** 剩余分钟数（工作状态时）；-1 = 未知。 */
+  eta_minutes: number;
+  update_time: string;
+}
+
+export interface WasherBuilding {
+  id: string;
+  name: string;
+  provider: "jieli" | "haile";
+}
+
+const JIELI_TOWER_URL = "https://api.cleverschool.cn/washapi4/device/tower";
+const JIELI_STATUS_URL = "https://api.cleverschool.cn/washapi4/device/status";
+
+/** 解析捷利状态串：「状态:运转 剩余时间:27分钟 更新时间:2024-11-26 10:53:35」。 */
+export function parseJieliStatus(statusText: string): {
+  status: WasherStatus;
+  eta_minutes: number;
+  update_time: string;
+} {
+  let status: WasherStatus = "unknown";
+  let eta = -1;
+  let updateTime = "";
+  const parts = statusText.split(/\s+/);
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i] ?? "";
+    if (part.includes("待机")) status = "idle";
+    else if (part.includes("工作") || part.includes("运转")) status = "working";
+    else if (part.includes("剩余")) {
+      const n = /\d+/.exec(part)?.[0];
+      if (n) eta = Number.parseInt(n, 10);
+    } else if (part.includes("更新时间:")) {
+      updateTime = part.slice("更新时间:".length) + " " + (parts[i + 1] ?? "");
+    }
+  }
+  return { status, eta_minutes: eta, update_time: updateTime.trim() };
+}
+
+export async function fetchJieliBuildings(): Promise<WasherBuilding[]> {
+  const resp = await fetch(JIELI_TOWER_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+  const json = (await resp.json()) as {
+    errorCode?: unknown;
+    errorMsg?: string;
+    data?: { text: string; value: string }[];
+  };
+  if (json.errorCode != null) {
+    throw new Error(json.errorMsg ?? "捷利接口错误");
+  }
+  return (json.data ?? [])
+    .filter((b) => b.value !== "0")
+    .map((b) => ({ id: b.value, name: b.text, provider: "jieli" as const }))
+    .sort((a, b) => a.name.localeCompare(b.name, "zh-CN", { numeric: true }));
+}
+
+export async function fetchJieliDevices(buildingId: string): Promise<WasherDevice[]> {
+  const resp = await fetch(JIELI_STATUS_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ towerKey: buildingId }),
+  });
+  const json = (await resp.json()) as {
+    errorCode?: unknown;
+    errorMsg?: string;
+    data?: { macUnionCode: string; status: string; floorName: string }[];
+  };
+  if (json.errorCode != null) throw new Error(json.errorMsg ?? "捷利状态错误");
+
+  return (json.data ?? []).map((item) => {
+    const [type, name] = item.macUnionCode.split(" ");
+    const parsed = parseJieliStatus(item.status);
+    return {
+      name: name ?? item.macUnionCode,
+      type: type ?? "设备",
+      floor: item.floorName,
+      status: parsed.status,
+      eta_minutes: parsed.eta_minutes,
+      update_time: parsed.update_time,
+    };
+  });
+}
+
+// ---------- 宿舍电费 ----------
+
+import type { Fetch } from "thu-learn-lib";
+import { roamWithCheckSingle } from "../auth/zhjw-roam.js";
+
+/** home 漫游的 id 表单 hash（thu-info-app 的 payload 0a993de7…/1）。 */
+const HOME_FORM_REAL =
+  "https://id.tsinghua.edu.cn/do/off/ui/auth/login/form/0a993de7e533cd43a594459abdcab27d/0";
+const ELE_SEARCH_URL =
+  "https://m.myhome.tsinghua.edu.cn/weixin/weixin_student_electricity_search.aspx";
+const ELE_RECORD_URL = "https://m.myhome.tsinghua.edu.cn/weixin/ele/recharge_ele.aspx";
+
+export interface EleBalance {
+  /** 剩余电量（度）。 */
+  remainder: number;
+  update_time: string;
+  building: string;
+  room: string;
+}
+
+/** 确保家园（m.myhome）会话可用；返回是否成功。 */
+export async function ensureHomeSession(params: {
+  fetch: Fetch;
+  fingerPrint: string;
+  fingerGenPrint?: string | undefined;
+  fingerGenPrint3?: string | undefined;
+}): Promise<void> {
+  await roamWithCheckSingle({
+    fetch: params.fetch,
+    fingerPrint: params.fingerPrint,
+    fingerGenPrint: params.fingerGenPrint,
+    fingerGenPrint3: params.fingerGenPrint3,
+    targetUrl: HOME_FORM_REAL,
+    // 家园登录成功的落点是 m.myhome.tsinghua.edu.cn
+    isSolved: (url) => url.includes("myhome.tsinghua.edu.cn"),
+  });
+}
+
+function decodeGb(buf: Buffer): string {
+  try {
+    return new TextDecoder("gbk").decode(buf);
+  } catch {
+    return buf.toString("utf8");
+  }
+}
+
+/** 查询电费余量。 */
+export async function fetchEleBalance(params: {
+  fetch: Fetch;
+  fingerPrint: string;
+  fingerGenPrint?: string | undefined;
+  fingerGenPrint3?: string | undefined;
+}): Promise<EleBalance> {
+  await ensureHomeSession(params);
+  const resp = await params.fetch(ELE_SEARCH_URL);
+  const html = decodeGb(Buffer.from(await resp.arrayBuffer()));
+
+  const remainderText = /lblele[^>]*>(?:<font[^>]*>)?([^<]+)/.exec(html)?.[1]?.trim();
+  const updateTime = /lbltime[^>]*>(?:<font[^>]*>)?([^<]+)/.exec(html)?.[1]?.trim();
+  const building = /lbllouhao[^>]*>(?:<font[^>]*>)?([^<]+)/.exec(html)?.[1]?.trim() ?? "";
+  const room = /lblroom[^>]*>(?:<font[^>]*>)?([^<]+)/.exec(html)?.[1]?.trim() ?? "";
+  if (!remainderText) {
+    throw new Error("电费页未找到余量字段（可能未绑定房间或页面改版）");
+  }
+  return {
+    remainder: Number(remainderText),
+    update_time: updateTime ?? "",
+    building,
+    room,
+  };
+}
+
+/** 充值页上的持卡人信息（学号/姓名/楼号/房间）。 */
+export async function fetchEleProfile(params: {
+  fetch: Fetch;
+  fingerPrint: string;
+  fingerGenPrint?: string | undefined;
+  fingerGenPrint3?: string | undefined;
+}): Promise<{ student_id: string; name: string; building: string; room: string }> {
+  await ensureHomeSession(params);
+  const resp = await params.fetch(ELE_RECORD_URL);
+  const html = decodeGb(Buffer.from(await resp.arrayBuffer()));
+  const pick = (id: string) =>
+    new RegExp(`${id}[^>]*>(?:<font[^>]*>)?([^<]+)`).exec(html)?.[1]?.trim() ?? "";
+  return {
+    student_id: pick("lblstudent_id"),
+    name: pick("lblname"),
+    building: pick("lbllouhao"),
+    room: pick("lblroom"),
+  };
+}
+
+// ---------- 校园卡 ----------
+
+import * as crypto from "node:crypto";
+
+const CARD_HOST = "https://card.tsinghua.edu.cn";
+/** card 的 id CAS form hash（OneTHU roam payload）。 */
+const CARD_FORM_HASH = "eea30cbedcaf97c69d28b2d92f22a259";
+
+/** 未知类型安全字符串化。 */
+const asStr = (v: unknown, fallback = ""): string =>
+  typeof v === "string" ? v : typeof v === "number" ? String(v) : fallback;
+
+/** AES-ECB-PKCS7 解密（密钥在密文前 16 字节，Base64 主体在后面）。 */
+export function decryptCardResponse(data: string): unknown {
+  if (data.length <= 16) return null;
+  const key = data.slice(0, 16);
+  const body = data.slice(16);
+  try {
+    const decipher = crypto.createDecipheriv("aes-128-ecb", Buffer.from(key, "utf8"), null);
+    const plain = Buffer.concat([decipher.update(Buffer.from(body, "base64")), decipher.final()]);
+    return JSON.parse(plain.toString("utf8")) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+/** 确保校园卡会话（独立 CAS：eea30cbe hash；checkSingle 免密通道）。 */
+export async function ensureCardSession(params: {
+  fetch: Fetch;
+  fingerPrint: string;
+  fingerGenPrint?: string | undefined;
+  fingerGenPrint3?: string | undefined;
+}): Promise<void> {
+  const formUrl = `https://id.tsinghua.edu.cn/do/off/ui/auth/login/form/${CARD_FORM_HASH}/0`;
+  await roamWithCheckSingle({
+    fetch: params.fetch,
+    fingerPrint: params.fingerPrint,
+    fingerGenPrint: params.fingerGenPrint,
+    fingerGenPrint3: params.fingerGenPrint3,
+    targetUrl: formUrl,
+    isSolved: (url) => url.includes("card.tsinghua.edu.cn") || url.includes("userindex"),
+  });
+}
+
+export interface CardBalance {
+  name: string;
+  card_id: string;
+  balance_yuan: number;
+  status: string;
+  /** 单笔限额（元）。 */
+  max_per_txn_yuan: number;
+  /** 日累计限额（元）。 */
+  max_daily_yuan: number;
+  valid_until: string;
+}
+
+/** 查询卡余额与状态。 */
+export async function fetchCardBalance(params: {
+  fetch: Fetch;
+  fingerPrint: string;
+  fingerGenPrint?: string | undefined;
+  fingerGenPrint3?: string | undefined;
+}): Promise<CardBalance> {
+  await ensureCardSession(params);
+  // 1. getUserInfoFromToken（明文 JSON）
+  const r1 = await params.fetch(`${CARD_HOST}/login/getUserInfoFromToken`);
+  const u1 = (await r1.json()) as { loginuser?: string };
+  if (!u1.loginuser) throw new Error("校园卡会话无效（未取得 loginuser）");
+  const idserial = u1.loginuser;
+
+  // 2. getCardUserinfo（AES-ECB 加密响应）
+  const r2 = await params.fetch(`${CARD_HOST}/business/getCardUserinfo`, {
+    method: "POST",
+    body: new URLSearchParams({ idserial }).toString(),
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+  });
+  const raw = await r2.text();
+  const json = decryptCardResponse(raw) as {
+    success?: boolean;
+    resultData?: { baseAccount?: { balance?: number }; cardInfos?: Record<string, unknown>[] };
+  } | null;
+  if (!json?.success) {
+    throw new Error(`校园卡余额查询失败: ${raw.slice(0, 80)}`);
+  }
+  const base = json.resultData?.baseAccount ?? {};
+  const card = json.resultData?.cardInfos?.[0] ?? {};
+  const fmtYuan = (fen: unknown): number =>
+    typeof fen === "number" ? Number((fen / 100).toFixed(2)) : 0;
+  return {
+    name: asStr(card.accname),
+    card_id: asStr(card.cardid, idserial),
+    balance_yuan: fmtYuan(base.balance),
+    status: Number(card.accstatus) === 1 ? "正常" : asStr(card.accstatus, "未知"),
+    max_per_txn_yuan: fmtYuan(card.maxconsamt),
+    max_daily_yuan: fmtYuan(card.maxconstolamt),
+    valid_until: asStr(card.vadate).slice(0, 10),
+  };
+}
+
+export interface CardTxItem {
+  time: string;
+  merchant: string;
+  /** expense=消费 / recharge=充值 / subsidy=补助。 */
+  type: "expense" | "recharge" | "subsidy";
+  amount_yuan: number;
+  balance_after_yuan: number | null;
+}
+
+export interface CardTxSummary {
+  total_spent_yuan: number;
+  total_recharge_yuan: number;
+  count: number;
+}
+
+/** 查询消费流水（CLI 端预聚合 summary，按文档规格）。 */
+export async function fetchCardTransactions(params: {
+  fetch: Fetch;
+  fingerPrint: string;
+  fingerGenPrint?: string | undefined;
+  fingerGenPrint3?: string | undefined;
+  days?: number | undefined;
+  pageSize?: number | undefined;
+}): Promise<{ items: CardTxItem[]; summary: CardTxSummary }> {
+  await ensureCardSession(params);
+  const r1 = await params.fetch(`${CARD_HOST}/login/getUserInfoFromToken`);
+  const u1 = (await r1.json()) as { loginuser?: string };
+  if (!u1.loginuser) throw new Error("校园卡会话无效");
+  const idserial = u1.loginuser;
+
+  const days = params.days ?? 7;
+  const end = new Date();
+  const start = new Date(end.getTime() - days * 86_400_000);
+  const fmt = (d: Date) => d.toISOString().slice(0, 10);
+
+  const r2 = await params.fetch(`${CARD_HOST}/business/querySelfTradeList`, {
+    method: "POST",
+    body: new URLSearchParams({
+      idserial,
+      starttime: fmt(start),
+      endtime: fmt(end),
+      tradetype: "-1",
+      pageSize: String(params.pageSize ?? 500),
+      pageNumber: "1",
+    }).toString(),
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+  });
+  const raw = await r2.text();
+  const json = decryptCardResponse(raw) as {
+    success?: boolean;
+    resultData?: { list?: Record<string, unknown>[] };
+  } | null;
+  if (!json?.success) throw new Error(`流水查询失败: ${raw.slice(0, 80)}`);
+
+  const items: CardTxItem[] = (json.resultData?.list ?? []).map((tx) => {
+    const amountFen = Number(tx.txamount ?? 0);
+    const txname = asStr(tx.txname);
+    const isRecharge = txname.includes("充值") || txname.includes("圈存");
+    const isSubsidy = txname.includes("补助");
+    return {
+      time: asStr(tx.txdate) + " " + asStr(tx.txtime),
+      merchant: asStr(tx.mername, asStr(tx.summary)),
+      type: isRecharge
+        ? ("recharge" as const)
+        : isSubsidy
+          ? ("subsidy" as const)
+          : ("expense" as const),
+      amount_yuan: Number((Math.abs(amountFen) / 100).toFixed(2)),
+      balance_after_yuan:
+        typeof tx.balance === "number" ? Number((tx.balance / 100).toFixed(2)) : null,
+    };
+  });
+  return {
+    items,
+    summary: {
+      total_spent_yuan: Number(
+        items
+          .filter((x) => x.type === "expense")
+          .reduce((a, b) => a + b.amount_yuan, 0)
+          .toFixed(2),
+      ),
+      total_recharge_yuan: Number(
+        items
+          .filter((x) => x.type !== "expense")
+          .reduce((a, b) => a + b.amount_yuan, 0)
+          .toFixed(2),
+      ),
+      count: items.length,
+    },
+  };
+}

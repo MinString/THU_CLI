@@ -1,0 +1,230 @@
+import type { Command } from "commander";
+import { createLearnHelperFromSession } from "../../core/auth/helper-factory.js";
+import {
+  fetchJieliBuildings,
+  fetchJieliDevices,
+  fetchEleBalance,
+  fetchCardBalance,
+  fetchCardTransactions,
+} from "../../core/adapters/life.adapter.js";
+import { ThuError } from "../../core/errors.js";
+import { emitError, emitSuccess } from "../output.js";
+
+interface GlobalOpts {
+  json?: boolean;
+  fields?: string;
+  limit?: number;
+}
+
+async function withFetch(): Promise<
+  ReturnType<typeof createLearnHelperFromSession> extends Promise<infer T> ? T : never
+> {
+  return await createLearnHelperFromSession();
+}
+
+const STATUS_CN: Record<string, string> = {
+  idle: "空闲",
+  working: "工作中",
+  error: "故障",
+  offline: "离线",
+  standby: "待机",
+  unknown: "未知",
+};
+
+export function registerLifeCommands(program: Command): void {
+  const life = program.command("life").description("校园生活、消费与后勤");
+
+  // ---- washer ----
+  const washer = life.command("washer").description("宿舍洗衣机实时状态（捷利/海尔多 provider）");
+
+  washer
+    .command("buildings")
+    .description("楼栋列表")
+    .action(async (_o, cmd) => {
+      const g = cmd.optsWithGlobals() as GlobalOpts;
+      try {
+        const buildings = await fetchJieliBuildings();
+        emitSuccess(
+          buildings,
+          { command: "life.washer.buildings", json: g.json, fields: g.fields, limit: g.limit },
+          (d) => `共 ${String(d.length)} 栋:\n` + d.map((b) => `  ${b.id}  ${b.name}`).join("\n"),
+        );
+      } catch (err) {
+        emitError(err, g.json);
+      }
+    });
+
+  washer
+    .command("status")
+    .description("某栋楼的设备状态（--building <id> 或 --find <楼名关键词>）")
+    .option("--building <id>", "楼栋 id（先 buildings 查）")
+    .option("--find <keyword>", "按楼名关键词自动匹配（如 紫荆6）")
+    .option("--available", "只看空闲设备")
+    .action(async (opts: { building?: string; find?: string; available?: boolean }, cmd) => {
+      const g = cmd.optsWithGlobals() as GlobalOpts;
+      try {
+        let buildingId = opts.building;
+        if (!buildingId && opts.find) {
+          const buildings = await fetchJieliBuildings();
+          const hit = buildings.find((b) => b.name.includes(opts.find ?? ""));
+          if (!hit) {
+            throw new ThuError({
+              code: "INVALID_ARGS",
+              message: `找不到楼名含「${opts.find}」的楼栋。`,
+              action: "FIX_ARGS",
+              hint: "先运行 `thu life washer buildings` 查看列表。",
+            });
+          }
+          buildingId = hit.id;
+        }
+        if (!buildingId) {
+          throw new ThuError({
+            code: "INVALID_ARGS",
+            message: "需要 --building <id> 或 --find <楼名关键词>。",
+            action: "FIX_ARGS",
+          });
+        }
+        let devices = await fetchJieliDevices(buildingId);
+        if (opts.available) devices = devices.filter((d) => d.status === "idle");
+        emitSuccess(
+          devices,
+          { command: "life.washer.status", json: g.json, fields: g.fields, limit: g.limit },
+          (d) => {
+            if (d.length === 0) return "没有设备。";
+            const idle = d.filter((x) => x.status === "idle").length;
+            return (
+              `共 ${String(d.length)} 台（空闲 ${String(idle)}）:\n` +
+              d
+                .map(
+                  (x) =>
+                    `  [${STATUS_CN[x.status] ?? x.status}] ${x.floor} ${x.type} ${x.name}` +
+                    (x.status === "working" && x.eta_minutes >= 0
+                      ? `（剩 ${String(x.eta_minutes)} 分钟）`
+                      : ""),
+                )
+                .join("\n")
+            );
+          },
+        );
+      } catch (err) {
+        emitError(err, g.json);
+      }
+    });
+
+  // ---- elec ----
+  const elec = life.command("elec").description("宿舍电费管理（家园系统）");
+
+  elec
+    .command("balance")
+    .description("剩余电量、房间与更新时间")
+    .action(async (_o, cmd) => {
+      const g = cmd.optsWithGlobals() as GlobalOpts;
+      try {
+        const { helper } = await withFetch();
+        const session = (await import("../../core/auth/session-store.js")).loadSession();
+        const s = await session;
+        if (!s)
+          throw new ThuError({
+            code: "AUTH_REQUIRED",
+            message: "未登录",
+            action: "ASK_USER_LOGIN",
+          });
+        const balance = await fetchEleBalance({
+          fetch: (u, i) => helper.fetchWithSession(u, i),
+          fingerPrint: s.fingerPrint,
+          fingerGenPrint: s.fingerGenPrint,
+          fingerGenPrint3: s.fingerGenPrint3,
+        });
+        emitSuccess(
+          balance,
+          { command: "life.elec.balance", json: g.json },
+          (d) =>
+            `${d.building} ${d.room}: 剩余 ${String(d.remainder)} 度` +
+            (d.update_time ? `（更新于 ${d.update_time}）` : ""),
+        );
+      } catch (err) {
+        emitError(err, g.json);
+      }
+    });
+
+  // ---- card ----
+  const card = life.command("card").description("校园卡管理");
+
+  card
+    .command("balance")
+    .description("余额、限额与卡状态")
+    .action(async (_o, cmd) => {
+      const g = cmd.optsWithGlobals() as GlobalOpts;
+      try {
+        const { helper } = await withFetch();
+        const session = (await import("../../core/auth/session-store.js")).loadSession();
+        const s = await session;
+        if (!s)
+          throw new ThuError({
+            code: "AUTH_REQUIRED",
+            message: "未登录",
+            action: "ASK_USER_LOGIN",
+          });
+        const balance = await fetchCardBalance({
+          fetch: (u, i) => helper.fetchWithSession(u, i),
+          fingerPrint: s.fingerPrint,
+          fingerGenPrint: s.fingerGenPrint,
+          fingerGenPrint3: s.fingerGenPrint3,
+        });
+        emitSuccess(
+          balance,
+          { command: "life.card.balance", json: g.json },
+          (d) =>
+            `${d.name}（卡号 ${d.card_id}）: 余额 ${String(d.balance_yuan)} 元\n` +
+            `  单笔限额 ${String(d.max_per_txn_yuan)} 元 / 日限额 ${String(d.max_daily_yuan)} 元\n` +
+            `  状态: ${d.status}  有效期至 ${d.valid_until}`,
+        );
+      } catch (err) {
+        emitError(err, g.json);
+      }
+    });
+
+  card
+    .command("tx")
+    .description("近期消费流水（附汇总统计）")
+    .option("--days <n>", "查询最近 N 天", "7")
+    .option("--limit <n>", "最多返回几条", "20")
+    .action(async (opts: { days?: string; limit?: string }, cmd) => {
+      const g = cmd.optsWithGlobals() as GlobalOpts;
+      try {
+        const { helper } = await withFetch();
+        const session = (await import("../../core/auth/session-store.js")).loadSession();
+        const s = await session;
+        if (!s)
+          throw new ThuError({
+            code: "AUTH_REQUIRED",
+            message: "未登录",
+            action: "ASK_USER_LOGIN",
+          });
+        const days = Number.parseInt(opts.days ?? "7", 10);
+        const limit = Number.parseInt(opts.limit ?? "20", 10);
+        const { items, summary } = await fetchCardTransactions({
+          fetch: (u, i) => helper.fetchWithSession(u, i),
+          fingerPrint: s.fingerPrint,
+          fingerGenPrint: s.fingerGenPrint,
+          fingerGenPrint3: s.fingerGenPrint3,
+          days: Number.isFinite(days) ? days : 7,
+        });
+        const shown = Number.isFinite(limit) ? items.slice(0, limit) : items.slice(0, 20);
+        emitSuccess(
+          { summary, items: shown },
+          { command: "life.card.tx", json: g.json, fields: g.fields, limit: g.limit },
+          (d) =>
+            [
+              `近 ${String(days)} 天: 消费 ${String(d.summary.total_spent_yuan)} 元 / 充值 ${String(d.summary.total_recharge_yuan)} 元（${String(d.summary.count)} 笔）`,
+              ...d.items.map(
+                (x) =>
+                  `  ${x.time}  ${x.type === "expense" ? "-" : "+"}${String(x.amount_yuan)} 元  ${x.merchant}`,
+              ),
+            ].join("\n"),
+        );
+      } catch (err) {
+        emitError(err, g.json);
+      }
+    });
+}
