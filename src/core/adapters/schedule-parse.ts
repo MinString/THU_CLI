@@ -138,3 +138,27 @@ export function teachingWeekOf(
   const week = Math.floor(ms / (7 * 86_400_000)) + 1;
   return week >= 1 && week <= 30 ? week : null;
 }
+
+/** 学期阶段：教学周 / 考试周 / 假期。 */
+export type TermPhase = "teaching" | "exam" | "break" | "before" | "after";
+
+/**
+ * 判断学期阶段。
+ * 清华口径：前 16 周为教学周，其后到学期结束为考试周（不含课）。
+ * 这里的「课程是否显示」只看 teaching 阶段。
+ */
+export function termPhaseOf(
+  semesterStart: string,
+  semesterEnd: string,
+  today: Date = new Date(),
+  teachingWeeks = 16,
+): TermPhase {
+  const week = teachingWeekOf(semesterStart, semesterEnd, today);
+  if (week === null) {
+    const start = new Date(`${semesterStart}T00:00:00`);
+    if (!Number.isNaN(start.getTime()) && today < start) return "before";
+    return "after";
+  }
+  if (week <= teachingWeeks) return "teaching";
+  return "exam";
+}
