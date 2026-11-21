@@ -13,6 +13,7 @@ import {
 import {
   createLearnHelperFromSession,
   enrollPasskeyAfterLogin,
+  tryEstablishWebVpn,
   type QrLoginIo,
   loginLearnWithCredentials,
   loginLearnWithPasskey,
@@ -174,6 +175,19 @@ export function registerAuthCommands(program: Command): void {
             }
 
             const session = await loginWithRetry(opts);
+            if (session.username && session.password) {
+              process.stderr.write("正在建立 WebVPN 会话…\n");
+              const vpn = await tryEstablishWebVpn({
+                username: session.username,
+                password: session.password,
+                fingerPrint: session.fingerPrint,
+              });
+              process.stderr.write(
+                vpn.ok
+                  ? "✅ WebVPN 会话已建立（可用 webvpn 反代访问校内站点）\n"
+                  : `WebVPN 会话未建立（不影响主登录）: ${vpn.reason ?? "未知原因"}\n`,
+              );
+            }
             await maybeOfferPasskeyEnroll(session);
             emitSuccess(
               {
@@ -325,6 +339,7 @@ async function loginWithCookieImport(
 async function loginWithRetry(opts: AuthLoginOptions): Promise<{
   username?: string;
   fingerPrint: string;
+  password?: string;
 }> {
   let budget: RetryBudget = { ...DEFAULT_BUDGET };
   let username = opts.username;
