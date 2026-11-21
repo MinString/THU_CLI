@@ -152,10 +152,19 @@ export async function roamWithCheckSingle(params: {
         redirect: "follow",
       });
       const checkHtml = await checkResp.text();
+      // jump 形态（实测）：
+      //   info:  https://info.tsinghua.edu.cn/f/j_spring_security_thauth_roaming_entry?...&ticket=…
+      //   card:  https://card.tsinghua.edu.cn/userindex?ticket=…
+      //   home:  https://m.myhome.tsinghua.edu.cn/weixin//?ticket=…
+      //   oauth: https://oauth.tsinghua.edu.cn/thu-oauth/callback?sig=…&ticket=…
       const jump =
         /https:\/\/info\.tsinghua\.edu\.cn\/f\/j_spring_security_thauth_roaming_entry\?[^'"\s]+/.exec(
           checkHtml,
-        )?.[0] ?? /['"]https:\/\/oauth[^'"]+ticket=[^'"]+['"]/.exec(checkHtml)?.[0]?.slice(1, -1);
+        )?.[0] ??
+        /https:\/\/(?:card|m\.myhome)\.tsinghua\.edu\.cn\/[^'"\s]*ticket=[^'"\s]+/.exec(
+          checkHtml,
+        )?.[0] ??
+        /['"]https:\/\/oauth[^'"]+ticket=[^'"]+['"]/.exec(checkHtml)?.[0]?.slice(1, -1);
       if (!jump) {
         throw new ThuError({
           code: "AUTH_REQUIRED",
@@ -164,7 +173,20 @@ export async function roamWithCheckSingle(params: {
           hint: "请运行 `thu auth login` 重新登录（信任设备后可全程免密）。",
         });
       }
-      await fetch(jump, { redirect: "follow" });
+      const followResp = await fetch(jump, { redirect: "follow" });
+      // ⭐ ticket follow 本身可能就是目标页（如 card /userindex?ticket=…），
+      // 此时已完成认证——检查 follow 后的 URL 而不是只等下一轮循环。
+      if (
+        params.isSolved(
+          followResp.url,
+          await followResp
+            .clone()
+            .text()
+            .catch(() => ""),
+        )
+      ) {
+        return { url: followResp.url, html: await followResp.text() };
+      }
       continue; // 重试目标
     }
 
@@ -225,18 +247,40 @@ export async function fetchPortalGrades(params: {
   fingerGenPrint?: string | undefined;
   fingerGenPrint3?: string | undefined;
 }): Promise<PortalGradeItem[]> {
-  const roam = await roamWithCheckSingle({
+  // ⭐ 先走课表漫游（建立/刷新 zhjw 会话）。
+  // 直接访问成绩页会 302 到教务旧 timeout.jsp 残留，不触发 checkSingle。
+  await roamWithCheckSingle({
     fetch: params.fetch,
     fingerPrint: params.fingerPrint,
     fingerGenPrint: params.fingerGenPrint,
     fingerGenPrint3: params.fingerGenPrint3,
-    targetUrl: ZHJW_REPORT_URL,
-    isSolved: (url, html) => url.includes("cj.cjCjbAll") && html.includes("cellspacing"),
+    targetUrl: INFO_ROAMING_APP,
+    isSolved: (url) => url.includes("zhjw.cic.tsinghua.edu.cn") && url.includes("portal3rd"),
   });
-  // isSolved 返回的 html 可能是 UTF-8 误读的 GBK——重新按 GBK 拉
-  const pageResp = await params.fetch(roam.url.replace(/;jsessionid=[^?]+/, ""));
-  const html = decodeGb(Buffer.from(await pageResp.arrayBuffer()));
-  return parseReportHtml(html);
+
+  // 成绩页（带重试：偶发 timeout 重定向时重跑漫游）
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const resp = await params.fetch(ZHJW_REPORT_URL, { redirect: "follow" });
+    const html = decodeGb(Buffer.from(await resp.arrayBuffer()));
+    if (html.includes("cellspacing") && !html.includes("登陆超时")) {
+      return parseReportHtml(html);
+    }
+    // 会话又超时：重跑漫游链
+    await roamWithCheckSingle({
+      fetch: params.fetch,
+      fingerPrint: params.fingerPrint,
+      fingerGenPrint: params.fingerGenPrint,
+      fingerGenPrint3: params.fingerGenPrint3,
+      targetUrl: INFO_ROAMING_APP,
+      isSolved: (url) => url.includes("zhjw.cic.tsinghua.edu.cn") && url.includes("portal3rd"),
+    });
+  }
+  throw new ThuError({
+    code: "UPSTREAM_TIMEOUT",
+    message: "成绩页多次尝试后仍超时。",
+    action: "RETRY_LATER",
+    hint: "稍后重试；若持续失败请报告。",
+  });
 }
 
 export interface PortalGradeItem {
@@ -251,7 +295,7 @@ export interface PortalGradeItem {
 export function parseReportHtml(html: string): PortalGradeItem[] {
   const rows: PortalGradeItem[] = [];
   // [cellspacing=1] 表格（thu-info-app 同款选择器）；无 cheerio 时手写行解析
-  const table = /<table[^>]*cellspacing=1[\s\S]*?<\/table>/i.exec(html)?.[0];
+  const table = /<table[^>]*cellspacing\s*=\s*"?1"?[\s\S]*?<\/table>/i.exec(html)?.[0];
   if (!table) return rows;
   const trs = [...table.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)];
 

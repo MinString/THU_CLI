@@ -227,14 +227,14 @@ export async function ensureCardSession(params: {
   fingerGenPrint?: string | undefined;
   fingerGenPrint3?: string | undefined;
 }): Promise<void> {
-  const formUrl = `https://id.tsinghua.edu.cn/do/off/ui/auth/login/form/${CARD_FORM_HASH}/0`;
+  const formUrl = `https://id.tsinghua.edu.cn/do/off/ui/auth/login/form/${CARD_FORM_HASH}/0?/userindex`;
   await roamWithCheckSingle({
     fetch: params.fetch,
     fingerPrint: params.fingerPrint,
     fingerGenPrint: params.fingerGenPrint,
     fingerGenPrint3: params.fingerGenPrint3,
     targetUrl: formUrl,
-    isSolved: (url) => url.includes("card.tsinghua.edu.cn") || url.includes("userindex"),
+    isSolved: (url) => url.includes("card.tsinghua.edu.cn") && url.includes("userindex"),
   });
 }
 
@@ -259,37 +259,62 @@ export async function fetchCardBalance(params: {
 }): Promise<CardBalance> {
   await ensureCardSession(params);
   // 1. getUserInfoFromToken（明文 JSON）
-  const r1 = await params.fetch(`${CARD_HOST}/login/getUserInfoFromToken`);
-  const u1 = (await r1.json()) as { loginuser?: string };
-  if (!u1.loginuser) throw new Error("校园卡会话无效（未取得 loginuser）");
-  const idserial = u1.loginuser;
+  const r1 = await params.fetch(`${CARD_HOST}/login/getUserInfoFromToken`, {
+    headers: { "X-Requested-With": "XMLHttpRequest", Accept: "application/json" },
+  });
+  const t1 = await r1.text();
+  const u1 = (() => {
+    try {
+      return JSON.parse(t1) as { resultData?: { loginuser?: string } };
+    } catch {
+      return {};
+    }
+  })();
+  const idserial = u1.resultData?.loginuser;
+  if (!idserial) throw new Error(`校园卡会话无效（未取得 loginuser）: ${t1.slice(0, 60)}`);
 
   // 2. getCardUserinfo（AES-ECB 加密响应）
   const r2 = await params.fetch(`${CARD_HOST}/business/getCardUserinfo`, {
     method: "POST",
-    body: new URLSearchParams({ idserial }).toString(),
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+    body: JSON.stringify({ idserial }),
   });
   const raw = await r2.text();
-  const json = decryptCardResponse(raw) as {
-    success?: boolean;
-    resultData?: { baseAccount?: { balance?: number }; cardInfos?: Record<string, unknown>[] };
+  const envelope = (() => {
+    try {
+      return JSON.parse(raw) as { data?: string };
+    } catch {
+      return null;
+    }
+  })();
+  const json = decryptCardResponse(envelope?.data ?? raw) as {
+    resultData?: {
+      username?: string;
+      validate?: string;
+      baseAccount?: { balance?: number; accstatus?: string };
+      cardInfos?: {
+        cardno?: string;
+        maxconsamt?: number;
+        maxconstolamt?: number;
+        accstatus?: string;
+      }[];
+    };
   } | null;
-  if (!json?.success) {
+  if (!json?.resultData) {
     throw new Error(`校园卡余额查询失败: ${raw.slice(0, 80)}`);
   }
-  const base = json.resultData?.baseAccount ?? {};
-  const card = json.resultData?.cardInfos?.[0] ?? {};
+  const base = json.resultData.baseAccount ?? {};
+  const card = json.resultData.cardInfos?.[0] ?? {};
   const fmtYuan = (fen: unknown): number =>
     typeof fen === "number" ? Number((fen / 100).toFixed(2)) : 0;
   return {
-    name: asStr(card.accname),
-    card_id: asStr(card.cardid, idserial),
+    name: asStr(json.resultData.username),
+    card_id: asStr(card.cardno, idserial),
     balance_yuan: fmtYuan(base.balance),
-    status: Number(card.accstatus) === 1 ? "正常" : asStr(card.accstatus, "未知"),
+    status: Number(base.accstatus ?? card.accstatus) === 1 ? "正常" : "异常",
     max_per_txn_yuan: fmtYuan(card.maxconsamt),
     max_daily_yuan: fmtYuan(card.maxconstolamt),
-    valid_until: asStr(card.vadate).slice(0, 10),
+    valid_until: asStr(json.resultData.validate),
   };
 }
 
@@ -318,10 +343,12 @@ export async function fetchCardTransactions(params: {
   pageSize?: number | undefined;
 }): Promise<{ items: CardTxItem[]; summary: CardTxSummary }> {
   await ensureCardSession(params);
-  const r1 = await params.fetch(`${CARD_HOST}/login/getUserInfoFromToken`);
-  const u1 = (await r1.json()) as { loginuser?: string };
-  if (!u1.loginuser) throw new Error("校园卡会话无效");
-  const idserial = u1.loginuser;
+  const r1 = await params.fetch(`${CARD_HOST}/login/getUserInfoFromToken`, {
+    headers: { "X-Requested-With": "XMLHttpRequest", Accept: "application/json" },
+  });
+  const u1 = JSON.parse(await r1.text()) as { resultData?: { loginuser?: string } };
+  const idserial: string = u1.resultData?.loginuser ?? "";
+  if (!idserial) throw new Error("校园卡会话无效");
 
   const days = params.days ?? 7;
   const end = new Date();
@@ -330,39 +357,46 @@ export async function fetchCardTransactions(params: {
 
   const r2 = await params.fetch(`${CARD_HOST}/business/querySelfTradeList`, {
     method: "POST",
-    body: new URLSearchParams({
+    headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+    body: JSON.stringify({
       idserial,
       starttime: fmt(start),
       endtime: fmt(end),
       tradetype: "-1",
-      pageSize: String(params.pageSize ?? 500),
-      pageNumber: "1",
-    }).toString(),
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      pageSize: params.pageSize ?? 100,
+      pageNumber: 1,
+    }),
   });
   const raw = await r2.text();
-  const json = decryptCardResponse(raw) as {
-    success?: boolean;
-    resultData?: { list?: Record<string, unknown>[] };
+  const envelope = (() => {
+    try {
+      return JSON.parse(raw) as { data?: string };
+    } catch {
+      return null;
+    }
+  })();
+  const json = decryptCardResponse(envelope?.data ?? raw) as {
+    resultData?: { rows?: Record<string, unknown>[] };
   } | null;
-  if (!json?.success) throw new Error(`流水查询失败: ${raw.slice(0, 80)}`);
+  const rows = json?.resultData?.rows ?? [];
 
-  const items: CardTxItem[] = (json.resultData?.list ?? []).map((tx) => {
-    const amountFen = Number(tx.txamount ?? 0);
+  const items: CardTxItem[] = rows.map((tx) => {
+    const amountFen = Math.abs(Number(tx.txamt ?? 0));
     const txname = asStr(tx.txname);
-    const isRecharge = txname.includes("充值") || txname.includes("圈存");
-    const isSubsidy = txname.includes("补助");
+    const isRecharge =
+      txname.includes("充值") || txname.includes("圈存") || txname.includes("领款");
+    const isSubsidy = txname.includes("补助") || txname.includes("津贴");
+    const balFen = Number(tx.balance ?? 0);
     return {
-      time: asStr(tx.txdate) + " " + asStr(tx.txtime),
+      time: asStr(tx.txdate),
       merchant: asStr(tx.mername, asStr(tx.summary)),
       type: isRecharge
         ? ("recharge" as const)
         : isSubsidy
           ? ("subsidy" as const)
           : ("expense" as const),
-      amount_yuan: Number((Math.abs(amountFen) / 100).toFixed(2)),
-      balance_after_yuan:
-        typeof tx.balance === "number" ? Number((tx.balance / 100).toFixed(2)) : null,
+      amount_yuan: Number((amountFen / 100).toFixed(2)),
+      balance_after_yuan: Number.isFinite(balFen) ? Number((balFen / 100).toFixed(2)) : null,
     };
   });
   return {
