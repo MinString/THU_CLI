@@ -23,6 +23,14 @@ import {
 import { emitError, emitSuccess } from "../output.js";
 import { promptSecret, promptText } from "../prompt.js";
 import { createTerminalDoubleAuthIO } from "../interactive-2fa.js";
+import {
+  DEFAULT_BUDGET,
+  canRetry,
+  decideRetry,
+  decrement,
+  isUserCancel,
+  type RetryBudget,
+} from "../login-flow.js";
 
 interface AuthLoginOptions {
   username?: string;
@@ -163,15 +171,7 @@ export function registerAuthCommands(program: Command): void {
           return;
         }
 
-        const username = opts.username ?? (await promptText("学号/用户名: "));
-        const password = await promptSecret("密码: ");
-
-        const session = await loginLearnWithCredentials({
-          username,
-          password,
-          fingerPrint: opts.fingerPrint,
-          twoFactorIO: createTerminalDoubleAuthIO(),
-        });
+        const session = await loginWithRetry(opts);
 
         await maybeOfferPasskeyEnroll(session);
         emitSuccess(
@@ -300,6 +300,61 @@ async function loginWithCookieImport(
     { command: "auth.login", json },
     (d) => `Cookie 导入并验证成功（检测到 ${d.semesters_detected} 个学期），会话已保存。`,
   );
+}
+
+/**
+ * 密码登录 + 分层重试：
+ *   密码错 → 重新输入账号密码（账号可改）
+ *   验证码错/过期 → 重新选择二次认证方式（可重发）
+ *   网络类 → 整轮重来
+ */
+async function loginWithRetry(opts: AuthLoginOptions): Promise<{
+  username?: string;
+  fingerPrint: string;
+}> {
+  let budget: RetryBudget = { ...DEFAULT_BUDGET };
+  let username = opts.username;
+
+  for (;;) {
+    try {
+      const user = username ?? (await promptText("学号/用户名: "));
+      const password = await promptSecret("密码: ");
+      const session = await loginLearnWithCredentials({
+        username: user,
+        password,
+        fingerPrint: opts.fingerPrint,
+        twoFactorIO: createTerminalDoubleAuthIO(),
+      });
+      return {
+        ...(session.username ? { username: session.username } : {}),
+        fingerPrint: session.fingerPrint,
+      };
+    } catch (err) {
+      if (isUserCancel(err)) throw err;
+      const decision = decideRetry(err);
+      if (decision.layer === "abort" || !canRetry(budget, decision.layer)) {
+        throw err;
+      }
+      budget = decrement(budget, decision.layer);
+
+      if (decision.layer === "credentials") {
+        process.stderr.write(
+          `\n✗ ${decision.message}\n重新输入账号密码（剩余 ${String(budget.credentials)} 次）\n`,
+        );
+        // 保留上次账号作为默认值，但仍允许修改
+        const again = await promptText(`学号/用户名 [${username ?? ""}]: `);
+        username = again.trim() === "" ? username : again.trim();
+      } else if (decision.layer === "twoFactor") {
+        process.stderr.write(
+          `\n✗ ${decision.message}\n重新选择验证方式（剩余 ${String(budget.twoFactor)} 次）\n`,
+        );
+      } else {
+        process.stderr.write(
+          `\n✗ ${decision.message}\n重试整轮登录（剩余 ${String(budget.whole)} 次）\n`,
+        );
+      }
+    }
+  }
 }
 
 /** 登录成功后若无本机 Passkey，询问是否开启（失败不阻塞登录）。 */

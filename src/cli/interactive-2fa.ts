@@ -6,6 +6,8 @@ import {
   type TwoFactorMethod,
 } from "../core/auth/double-auth.js";
 import { logger } from "../core/logger.js";
+import { ResendCodeSignal } from "../core/auth/double-auth.js";
+import { ThuError } from "../core/errors.js";
 import { promptText } from "./prompt.js";
 
 /** 把可选方式列成终端菜单，让用户选一个。 */
@@ -52,8 +54,22 @@ export function createTerminalDoubleAuthIO(): DoubleAuthIO {
           : method === "mobile"
             ? "短信收到的验证码"
             : "动态口令应用显示的验证码";
-      const code = await promptText(`请输入${hint}: `);
-      return code.trim() === "" ? null : code;
+      const code = await promptText(`请输入${hint}（r=重新发送，b=换方式）: `);
+      const value = code.trim();
+      if (value.toLowerCase() === "r") {
+        // 抛出可识别信号：由 runDoubleAuth 内部重新 SEND_CODE
+        throw new ResendCodeSignal();
+      }
+      if (value.toLowerCase() === "b") {
+        // 放弃当前方式，让外层回到方式选择
+        throw new ThuError({
+          code: "AUTH_REQUIRED",
+          message: "二次认证失败: 用户要求重新选择验证方式",
+          action: "ASK_USER_LOGIN",
+          hint: "请重新运行登录。",
+        });
+      }
+      return value === "" ? null : code;
     },
 
     async confirmTrustDevice() {

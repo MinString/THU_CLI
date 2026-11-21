@@ -26,6 +26,8 @@ export interface NormalizedFile {
   category: string | null;
   uploaded_at: string;
   downloadable: boolean;
+  /** 上游给的文件类型（如 pptx/pdf），用于补全本地扩展名。 */
+  file_type: string;
 }
 
 export interface NormalizedHomework {
@@ -40,6 +42,8 @@ export interface NormalizedHomework {
   late_deadline: string | null;
   /** 距截止的天数（负数=已过期），便于 Agent 判断紧迫度。 */
   days_left: number | null;
+  /** 教师附的作业文档。 */
+  attachment: { id: string; name: string; size: string } | null;
 }
 
 export interface NormalizedNotice {
@@ -97,6 +101,15 @@ export function mapLearnError(err: unknown, operation: string): ThuError {
     retryable: true,
     cause: err,
   });
+}
+
+/** 标题无扩展名时用上游 fileType 补上（如 "ppt-week 1" + "pptx"）。 */
+export function withExtension(name: string, fileType: string): string {
+  const trimmed = name.trim();
+  if (trimmed === "") return "unnamed";
+  const hasExt = /\.[A-Za-z0-9]{1,8}$/.test(trimmed);
+  if (hasExt || !fileType) return trimmed;
+  return `${trimmed}.${fileType.replace(/^\./, "").toLowerCase()}`;
 }
 
 function daysUntil(iso: string): number | null {
@@ -160,6 +173,9 @@ export class LearnAdapter {
               ? new Date(hw.lateSubmissionDeadline).toISOString()
               : null,
             days_left: daysUntil(new Date(hw.deadline).toISOString()),
+            attachment: hw.attachment
+              ? { id: hw.attachment.id, name: hw.attachment.name, size: hw.attachment.size }
+              : null,
           }));
         } catch {
           return []; // 单课程失败不影响整体列表
@@ -199,6 +215,7 @@ export class LearnAdapter {
         category: f.category?.title ?? null,
         uploaded_at: new Date(f.uploadTime).toISOString(),
         downloadable: Boolean(f.downloadUrl),
+        file_type: f.fileType,
       }));
     } catch (err) {
       throw mapLearnError(err, "files");
@@ -291,7 +308,7 @@ export class LearnAdapter {
             hint: "文件可能被截断，请重试；若持续请上报。",
           });
         }
-        const dest = path.join(params.outDir, file.title);
+        const dest = path.join(params.outDir, withExtension(file.title, file.fileType));
         await fs.writeFile(dest, buf);
         return { path: dest, bytes: buf.length };
       } catch (err) {
@@ -305,6 +322,59 @@ export class LearnAdapter {
       action: "FIX_ARGS",
       hint: "先用 `thu learn files --course <id>` 查看可用的文件 id。",
     });
+  }
+
+  /** 下载某次作业的附件（教师发的题目文档）。 */
+  async downloadHomeworkAttachment(params: {
+    homeworkId: string;
+    courseId: string;
+    outDir: string;
+  }): Promise<{ path: string; bytes: number; name: string }> {
+    let list;
+    try {
+      list = await this.helper.getHomeworkList(params.courseId, CourseType.STUDENT);
+    } catch (err) {
+      throw mapLearnError(err, "homework");
+    }
+    const hw = list.find((h) => h.id === params.homeworkId);
+    if (!hw) {
+      throw new ThuError({
+        code: "INVALID_ARGS",
+        message: `未找到作业 ${params.homeworkId}`,
+        action: "FIX_ARGS",
+        hint: "先用 `thu learn hw --course <id>` 查看作业列表与 id。",
+      });
+    }
+    const attachment = hw.attachment;
+    if (!attachment?.downloadUrl) {
+      throw new ThuError({
+        code: "INVALID_ARGS",
+        message: `作业「${hw.title}」没有可下载的附件。`,
+        action: "FIX_ARGS",
+        hint: "该作业没有教师附件（或附件是外部链接）。",
+      });
+    }
+    const fs = await import("node:fs/promises");
+    const path = await import("node:path");
+    await fs.mkdir(params.outDir, { recursive: true });
+    let resp: Response;
+    try {
+      resp = await this.helper.fetchWithSession(attachment.downloadUrl);
+    } catch (err) {
+      throw mapLearnError(err, "downloadHomeworkAttachment");
+    }
+    if (!resp.ok) {
+      throw new ThuError({
+        code: "UPSTREAM_TIMEOUT",
+        message: `附件下载失败 HTTP ${resp.status}`,
+        action: "RETRY_LATER",
+        hint: "请稍后重试。",
+      });
+    }
+    const buf = Buffer.from(await resp.arrayBuffer());
+    const dest = path.join(params.outDir, withExtension(attachment.name, ""));
+    await fs.writeFile(dest, buf);
+    return { path: dest, bytes: buf.length, name: attachment.name };
   }
 
   async semesterList(): Promise<string[]> {

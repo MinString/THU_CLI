@@ -5,6 +5,14 @@ import path from "node:path";
 import type { Fetch } from "thu-learn-lib";
 import { ThuError } from "../errors.js";
 import { getStateDir, type StateDirOptions } from "./session-store.js";
+import {
+  decryptJson,
+  encryptJson,
+  isEncryptedBlob,
+  resolveMasterKey,
+  type EncryptedBlob,
+  type KeyringProvider,
+} from "./secret-box.js";
 
 /**
  * id.tsinghua.edu.cn Passkey（无密码登录 / WebAuthn）客户端。
@@ -71,10 +79,18 @@ export function getPasskeyFilePath(opts?: StateDirOptions): string {
   return path.join(getStateDir(opts), "passkey.json");
 }
 
-export async function loadPasskey(opts?: StateDirOptions): Promise<StoredPasskey | null> {
+export interface PasskeyOptions extends StateDirOptions {
+  /** 覆盖 keyring 实现（测试注入）。 */
+  keyring?: KeyringProvider | undefined;
+  /** keyring 不可用时的口令。 */
+  passphrase?: string | undefined;
+}
+
+/** 读取并解密本机 Passkey；兼容旧版明文文件（读到后需调用 savePasskey 迁移）。 */
+export async function loadPasskey(opts?: PasskeyOptions): Promise<StoredPasskey | null> {
+  let raw: string;
   try {
-    const raw = await fs.readFile(getPasskeyFilePath(opts), "utf-8");
-    return JSON.parse(raw) as StoredPasskey;
+    raw = await fs.readFile(getPasskeyFilePath(opts), "utf-8");
   } catch (err: unknown) {
     if (err instanceof Error && (err as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw new ThuError({
@@ -85,14 +101,51 @@ export async function loadPasskey(opts?: StateDirOptions): Promise<StoredPasskey
       cause: err,
     });
   }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    throw new ThuError({
+      code: "AUTH_REQUIRED",
+      message: "本机 Passkey 文件不是合法 JSON。",
+      action: "ASK_USER_LOGIN",
+      hint: "请重新登录并重新开启 Passkey。",
+      cause: err,
+    });
+  }
+
+  if (!isEncryptedBlob(parsed)) {
+    // 旧版明文：直接返回，由调用方决定是否迁移
+    return parsed as StoredPasskey;
+  }
+
+  const blob: EncryptedBlob = parsed;
+  const { key } = await resolveMasterKey(
+    { keyring: opts?.keyring, passphrase: opts?.passphrase },
+    blob,
+  );
+  return decryptJson(blob, key) as StoredPasskey;
 }
 
-export async function savePasskey(key: StoredPasskey, opts?: StateDirOptions): Promise<void> {
+/** 加密落盘（AES-256-GCM，主密钥在系统 keyring 或口令派生）。 */
+export async function savePasskey(key: StoredPasskey, opts?: PasskeyOptions): Promise<void> {
   const dir = getStateDir(opts);
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+
+  const {
+    key: masterKey,
+    source,
+    salt,
+  } = await resolveMasterKey({
+    keyring: opts?.keyring,
+    passphrase: opts?.passphrase,
+  });
+  const blob = encryptJson(key, masterKey, source, salt);
+
   const file = getPasskeyFilePath(opts);
   const tmp = `${file}.${process.pid}.tmp`;
-  await fs.writeFile(tmp, JSON.stringify(key, null, 2), { mode: 0o600 });
+  await fs.writeFile(tmp, JSON.stringify(blob, null, 2), { mode: 0o600 });
   await fs.chmod(tmp, 0o600);
   await fs.rename(tmp, file);
 }
@@ -230,7 +283,7 @@ export async function enrollPasskey(params: {
   userId: string;
   fingerPrint: string;
   name?: string;
-  stateDir?: StateDirOptions;
+  stateDir?: PasskeyOptions;
 }): Promise<StoredPasskey> {
   const { fetch, userId, fingerPrint } = params;
   const options = (await getJson(
@@ -325,7 +378,7 @@ export async function verifyPasskeyLogin(params: {
   fetch: Fetch;
   stored: StoredPasskey;
   fingerPrint: string;
-  stateDir?: StateDirOptions;
+  stateDir?: PasskeyOptions;
 }): Promise<string> {
   const { fetch, stored, fingerPrint } = params;
   if (stored.rpId !== PASSKEY_RP_ID) {
