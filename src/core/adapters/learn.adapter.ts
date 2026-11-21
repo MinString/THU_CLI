@@ -103,13 +103,25 @@ export function mapLearnError(err: unknown, operation: string): ThuError {
   });
 }
 
-/** 标题无扩展名时用上游 fileType 补上（如 "ppt-week 1" + "pptx"）。 */
-export function withExtension(name: string, fileType: string): string {
-  const trimmed = name.trim();
-  if (trimmed === "") return "unnamed";
-  const hasExt = /\.[A-Za-z0-9]{1,8}$/.test(trimmed);
-  if (hasExt || !fileType) return trimmed;
-  return `${trimmed}.${fileType.replace(/^\./, "").toLowerCase()}`;
+/**
+ * 把上游标题变成**安全的**文件名：
+ * - 去掉路径分隔符与控制字符（防路径穿越：title 来自服务端，不可信）
+ * - 拒绝 `.` / `..`
+ * - 标题无扩展名时用 fileType 补上
+ */
+export function safeFileName(name: string, fileType = ""): string {
+  const cleaned = name
+    // eslint-disable-next-line no-control-regex -- 故意剔除控制字符（文件名不可信）
+    .replace(/[\u0000-\u001f\u007f]/g, "") // 控制字符
+    .replace(/[\\/]/g, "_") // 路径分隔符
+    .replace(/\.{2,}/g, "_") // 连续点号（.. 段）
+    .replace(/^\.+/, "") // 开头的点（隐藏文件/当前目录）
+    .trim();
+  const base = cleaned === "" ? "unnamed" : cleaned;
+  const ext = fileType.replace(/^\./, "").toLowerCase();
+  if (!ext) return base;
+  if (/\.[A-Za-z0-9]{1,8}$/.test(base)) return base;
+  return `${base}.${ext}`;
 }
 
 function daysUntil(iso: string): number | null {
@@ -308,7 +320,15 @@ export class LearnAdapter {
             hint: "文件可能被截断，请重试；若持续请上报。",
           });
         }
-        const dest = path.join(params.outDir, withExtension(file.title, file.fileType));
+        const dest = path.resolve(params.outDir, safeFileName(file.title, file.fileType));
+        if (!dest.startsWith(path.resolve(params.outDir) + path.sep)) {
+          throw new ThuError({
+            code: "UPSTREAM_CHANGED",
+            message: `文件名异常，拒绝写入目标目录之外: ${file.title}`,
+            action: "REPORT_BUG",
+            hint: "上游标题包含路径分隔符，可能是接口改版或被篡改。",
+          });
+        }
         await fs.writeFile(dest, buf);
         return { path: dest, bytes: buf.length };
       } catch (err) {
@@ -372,7 +392,7 @@ export class LearnAdapter {
       });
     }
     const buf = Buffer.from(await resp.arrayBuffer());
-    const dest = path.join(params.outDir, withExtension(attachment.name, ""));
+    const dest = path.resolve(params.outDir, safeFileName(attachment.name));
     await fs.writeFile(dest, buf);
     return { path: dest, bytes: buf.length, name: attachment.name };
   }
