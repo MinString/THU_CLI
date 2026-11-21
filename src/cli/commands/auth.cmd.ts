@@ -308,7 +308,7 @@ export function registerAuthCommands(program: Command): void {
         "  $ thu auth passkey status",
         "  $ thu auth passkey delete",
       ].join("\n"),
-      )
+    )
     .addCommand(
       (() => {
         const pk = new Command("status")
