@@ -62,9 +62,11 @@ thu mcp serve   # stdio MCP Server
 
 ## 已知未接入（不要在 Agent 流程里依赖）
 
-| 功能                            | 原因                                                    |
-| ------------------------------- | ------------------------------------------------------- |
-| `info schedule` / `info grades` | learn 会话无法漫游 zhjw（需 CAS service 换票或 WebVPN） |
-| `net login` / `net logout`      | srun challenge+密码哈希协议未实现                       |
-| `life card` / `life elec`       | 需独立 CAS 登录会话（card 域 cookie 与 learn 不共享）   |
-| `life washer`                   | 上游 `washer.sdevs.top` 已不可达                        |
+| 功能                        | 原因                                                                  |
+| --------------------------- | --------------------------------------------------------------------- |
+| `net login` / `net logout`  | srun challenge+密码哈希协议未实现                                     |
+
+> 其余功能已接入（2026-11-21）：`info schedule/grades/classroom` 走 zhjw 漫游链
+> （roamWithCheckSingle，免密约 2 小时，过期需重新 `thu auth login`）；
+> `life card` 走校园卡独立 CAS（eea30cbe hash）；`life elec` 走家园漫游（m.myhome）；
+> `life washer` 走捷利 api.cleverschool.cn（免登录）。
