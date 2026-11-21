@@ -96,26 +96,19 @@ export async function collectBrief(): Promise<BriefData> {
     }
 
     if (hw.status === "fulfilled") {
-      const items = hw.value;
-      const unsub = items.filter((i) => !i.submitted);
-      const inDays = (max: number) =>
-        unsub.filter((i) => i.days_left !== null && i.days_left >= 0 && i.days_left <= max);
+      const summary = learn.summarizeHomework(hw.value);
       brief.homework = {
-        total: items.length,
-        unsubmitted: unsub.length,
-        overdue: unsub.filter((i) => i.days_left !== null && i.days_left < 0).length,
-        due_today: inDays(0).length,
-        due_within_3d: inDays(3).length,
-        average_grade: null,
-        urgent: unsub
-          .filter((i) => i.days_left !== null && i.days_left <= 3)
-          .sort((a, b) => (a.days_left ?? 0) - (b.days_left ?? 0))
-          .slice(0, 5)
-          .map((u) => ({
-            course_name: u.course_name,
-            title: u.title,
-            days_left: u.days_left,
-          })),
+        total: summary.total,
+        unsubmitted: summary.unsubmitted,
+        overdue: summary.overdue,
+        due_today: summary.due_today,
+        due_within_3d: summary.due_within_3d,
+        average_grade: summary.average_grade,
+        urgent: summary.urgent.map((u) => ({
+          course_name: u.course_name,
+          title: u.title,
+          days_left: u.days_left,
+        })),
       };
     } else {
       errors.push(`作业: ${describe(hw.reason)}`);

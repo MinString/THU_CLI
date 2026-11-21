@@ -387,6 +387,46 @@ export class LearnAdapter {
     });
   }
 
+  /**
+   * 作业汇总：Agent 判断紧迫度用，避免自己遍历累加。
+   * 分桶口径：逾期 / 今天 / 3 天内 / 7 天内（只统计未提交）。
+   */
+  summarizeHomework(items: NormalizedHomework[]): {
+    total: number;
+    submitted: number;
+    unsubmitted: number;
+    overdue: number;
+    due_today: number;
+    due_within_3d: number;
+    due_within_7d: number;
+    graded: number;
+    average_grade: number | null;
+    urgent: NormalizedHomework[];
+  } {
+    const unsubmitted = items.filter((i) => !i.submitted);
+    const grades = items.map((i) => i.grade).filter((g): g is number => typeof g === "number");
+    const inRange = (max: number) =>
+      unsubmitted.filter((i) => i.days_left !== null && i.days_left >= 0 && i.days_left <= max);
+    return {
+      total: items.length,
+      submitted: items.filter((i) => i.submitted).length,
+      unsubmitted: unsubmitted.length,
+      overdue: unsubmitted.filter((i) => i.days_left !== null && i.days_left < 0).length,
+      due_today: inRange(0).length,
+      due_within_3d: inRange(3).length,
+      due_within_7d: inRange(7).length,
+      graded: grades.length,
+      average_grade:
+        grades.length > 0
+          ? Number((grades.reduce((a, b) => a + b, 0) / grades.length).toFixed(2))
+          : null,
+      urgent: unsubmitted
+        .filter((i) => i.days_left !== null && i.days_left <= 3)
+        .sort((a, b) => (a.days_left ?? 0) - (b.days_left ?? 0))
+        .slice(0, 5),
+    };
+  }
+
   /** 下载某次作业的附件（教师发的题目文档）。 */
   async downloadHomeworkAttachment(params: {
     homeworkId: string;
