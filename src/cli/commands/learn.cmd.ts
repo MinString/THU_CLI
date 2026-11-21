@@ -21,6 +21,7 @@ interface HwOpts {
   course?: string;
   unsubmitted?: boolean;
   dueWithin?: string;
+  summary?: boolean;
 }
 interface NoticesOpts {
   course?: string;
@@ -66,18 +67,44 @@ export function registerLearnCommands(program: Command): void {
     .option("--course <id>", "只看某个课程")
     .option("--unsubmitted", "只看未提交")
     .option("--due-within <days>", "只看 N 天内截止")
+    .option("--summary", "只输出汇总统计（Agent 友好）")
     .action(async (opts: HwOpts, cmd) => {
       const g = cmd.optsWithGlobals() as GlobalOpts;
       try {
         const dueWithin =
           opts.dueWithin === undefined ? undefined : Number.parseInt(opts.dueWithin, 10);
-        const items = await withAdapter((a) =>
-          a.listHomework({
+        const result = await withAdapter(async (a) => {
+          const items = await a.listHomework({
             courseId: opts.course,
             unsubmittedOnly: opts.unsubmitted,
             dueWithinDays: Number.isFinite(dueWithin) ? dueWithin : undefined,
-          }),
-        );
+          });
+          return opts.summary ? { items, summary: a.summarizeHomework(items) } : { items };
+        });
+
+        if (opts.summary && result.summary) {
+          const sm = result.summary;
+          emitSuccess(sm, { command: "learn.hw.summary", json: g.json }, (x) =>
+            [
+              `作业汇总（共 ${String(x.total)} 项）`,
+              `  已交 ${String(x.submitted)} / 未交 ${String(x.unsubmitted)}`,
+              `  逾期 ${String(x.overdue)} / 今天 ${String(x.due_today)} / 3 天内 ${String(x.due_within_3d)} / 7 天内 ${String(x.due_within_7d)}`,
+              x.average_grade !== null ? `  平均分 ${String(x.average_grade)}` : "  暂无成绩",
+              ...(x.urgent.length
+                ? [
+                    "  最紧迫:",
+                    ...x.urgent.map(
+                      (u: { course_name: string; title: string; days_left: number | null }) =>
+                        `    ${u.course_name} / ${u.title}（${String(u.days_left)} 天）`,
+                    ),
+                  ]
+                : []),
+            ].join("\n"),
+          );
+          return;
+        }
+
+        const items = result.items;
         emitSuccess(
           items,
           { command: "learn.hw", json: g.json, fields: g.fields, limit: g.limit },
