@@ -6,6 +6,7 @@ import { LearnTools } from "./tools/learn.js";
 import { InfoTools } from "./tools/info.js";
 import { NetTools } from "./tools/net.js";
 import { ThuError } from "../core/errors.js";
+import { collectBrief } from "../cli/commands/brief.cmd.js";
 
 /**
  * MCP Server（stdio）：把 core 层只读服务暴露为 MCP Tools。
@@ -39,6 +40,23 @@ export function createServer(): McpServer {
   const info = new InfoTools();
   const net = new NetTools();
   const auth = new LoginAdapter();
+
+  server.registerTool(
+    "thu_brief",
+    {
+      title: "今日简报",
+      description:
+        "一次拿全：今日课程、作业紧迫度（逾期/今天/3天内）、未读公告数、校园网状态、教学周。Agent 首选入口。",
+      inputSchema: {},
+    },
+    async () => {
+      try {
+        return jsonResult(await collectBrief());
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
 
   server.registerTool(
     "thu_auth_status",
