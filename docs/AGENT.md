@@ -62,9 +62,9 @@ thu mcp serve   # stdio MCP Server
 
 ## 已知未接入（不要在 Agent 流程里依赖）
 
-| 功能                        | 原因                                                                  |
-| --------------------------- | --------------------------------------------------------------------- |
-| `net login` / `net logout`  | srun challenge+密码哈希协议未实现                                     |
+| 功能                       | 原因                              |
+| -------------------------- | --------------------------------- |
+| `net login` / `net logout` | srun challenge+密码哈希协议未实现 |
 
 > 其余功能已接入（2026-11-21）：`info schedule/grades/classroom` 走 zhjw 漫游链
 > （roamWithCheckSingle，免密约 2 小时，过期需重新 `thu auth login`）；
