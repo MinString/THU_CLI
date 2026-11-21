@@ -5,6 +5,7 @@ import {
   maskPhone,
   runDoubleAuth,
   type DoubleAuthApproaches,
+  ResendCodeSignal,
   type DoubleAuthIO,
 } from "../../src/core/auth/double-auth.js";
 import { ThuError } from "../../src/core/errors.js";
@@ -274,6 +275,75 @@ describe("runDoubleAuth 协议（逆向自 thu-info-lib）", () => {
       code: "UPSTREAM_CHANGED",
       exitCode: 7,
     });
+  });
+});
+
+describe("验证码重发（r 键）", () => {
+  it("第一次要求重发 → 再输入正确码 → 成功；SEND_CODE 被调用两次", async () => {
+    let sendCodeCount = 0;
+    let enterCount = 0;
+    const responses: { match: (c: Call) => boolean; reply: () => string }[] = [
+      {
+        match: (c) => (c.body ?? "").includes("FIND_APPROACHES"),
+        reply: () =>
+          JSON.stringify({
+            result: "success",
+            msg: "",
+            object: { hasWeChatBool: false, phone: "13800000000", hasTotp: false },
+          }),
+      },
+      {
+        match: (c) => (c.body ?? "").includes("SEND_CODE"),
+        reply: () => {
+          sendCodeCount += 1;
+          return JSON.stringify({ result: "success", msg: "", object: null });
+        },
+      },
+      {
+        match: (c) => (c.body ?? "").includes("VERITY_CODE"),
+        reply: () =>
+          JSON.stringify({ result: "success", msg: "", object: { redirectUrl: "/next" } }),
+      },
+      { match: (c) => c.url.endsWith("/next"), reply: () => "<html>ok</html>" },
+    ];
+    const { fetch } = mockFetch(responses);
+
+    const io = fakeIO({
+      enterCode: async () => {
+        enterCount += 1;
+        if (enterCount === 1) throw new ResendCodeSignal();
+        return "654321";
+      },
+    });
+
+    const html = await runDoubleAuth({ fetch, io, fingerPrint: "fp" });
+    expect(html).toBe("<html>ok</html>");
+    expect(sendCodeCount).toBe(2); // 首发 + 重发
+    expect(enterCount).toBe(2);
+  });
+
+  it("一直要求重发超过上限 → AUTH_REQUIRED", async () => {
+    const { fetch } = mockFetch([
+      {
+        match: (c) => (c.body ?? "").includes("FIND_APPROACHES"),
+        reply: () =>
+          JSON.stringify({
+            result: "success",
+            msg: "",
+            object: { hasWeChatBool: false, phone: "13800000000", hasTotp: false },
+          }),
+      },
+      {
+        match: (c) => (c.body ?? "").includes("SEND_CODE"),
+        reply: () => JSON.stringify({ result: "success", msg: "", object: null }),
+      },
+    ]);
+    const io = fakeIO({
+      enterCode: async () => {
+        throw new ResendCodeSignal();
+      },
+    });
+    await expect(runDoubleAuth({ fetch, io, fingerPrint: "fp" })).rejects.toBeInstanceOf(ThuError);
   });
 });
 

@@ -26,6 +26,8 @@ export interface NormalizedFile {
   category: string | null;
   uploaded_at: string;
   downloadable: boolean;
+  /** 上游给的文件类型（如 pptx/pdf），用于补全本地扩展名。 */
+  file_type: string;
 }
 
 export interface NormalizedHomework {
@@ -99,6 +101,15 @@ export function mapLearnError(err: unknown, operation: string): ThuError {
     retryable: true,
     cause: err,
   });
+}
+
+/** 标题无扩展名时用上游 fileType 补上（如 "ppt-week 1" + "pptx"）。 */
+export function withExtension(name: string, fileType: string): string {
+  const trimmed = name.trim();
+  if (trimmed === "") return "unnamed";
+  const hasExt = /\.[A-Za-z0-9]{1,8}$/.test(trimmed);
+  if (hasExt || !fileType) return trimmed;
+  return `${trimmed}.${fileType.replace(/^\./, "").toLowerCase()}`;
 }
 
 function daysUntil(iso: string): number | null {
@@ -204,6 +215,7 @@ export class LearnAdapter {
         category: f.category?.title ?? null,
         uploaded_at: new Date(f.uploadTime).toISOString(),
         downloadable: Boolean(f.downloadUrl),
+        file_type: f.fileType,
       }));
     } catch (err) {
       throw mapLearnError(err, "files");
@@ -296,7 +308,7 @@ export class LearnAdapter {
             hint: "文件可能被截断，请重试；若持续请上报。",
           });
         }
-        const dest = path.join(params.outDir, file.title);
+        const dest = path.join(params.outDir, withExtension(file.title, file.fileType));
         await fs.writeFile(dest, buf);
         return { path: dest, bytes: buf.length };
       } catch (err) {
@@ -360,7 +372,7 @@ export class LearnAdapter {
       });
     }
     const buf = Buffer.from(await resp.arrayBuffer());
-    const dest = path.join(params.outDir, attachment.name);
+    const dest = path.join(params.outDir, withExtension(attachment.name, ""));
     await fs.writeFile(dest, buf);
     return { path: dest, bytes: buf.length, name: attachment.name };
   }

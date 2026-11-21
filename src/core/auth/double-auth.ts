@@ -18,6 +18,14 @@ export const ID_HOST_URL = "https://id.tsinghua.edu.cn";
 
 export type TwoFactorMethod = "wechat" | "mobile" | "totp";
 
+/** 用户在验证码阶段要求「重新发送」。 */
+export class ResendCodeSignal extends Error {
+  constructor() {
+    super("resend-code");
+    this.name = "ResendCodeSignal";
+  }
+}
+
 export interface DoubleAuthApproaches {
   hasWeChat: boolean;
   /** 脱敏后的手机号，如 "138****1234"；可能为 null */
@@ -124,7 +132,7 @@ export async function runDoubleAuth(opts: DoubleAuthOptions): Promise<string> {
 
   // 2. 用户选择方式
   const method = await io.pickMethod(approaches);
-  if (!method) throw fail("用户取消了方式选择");
+  if (!method) throw fail("用户取消登录（方式选择）");
 
   // 3. 发送验证码
   const r2 = await formPost(fetch, DOUBLE_AUTH_URL, { action: "SEND_CODE", type: method });
@@ -137,9 +145,31 @@ export async function runDoubleAuth(opts: DoubleAuthOptions): Promise<string> {
         : "请在动态口令（TOTP）应用中查看当前验证码",
   );
 
-  // 4. 输入并校验
-  const code = await io.enterCode(method, approaches.phone);
-  if (!code) throw fail("用户取消了验证码输入");
+  // 4. 输入并校验（支持 r=重发 / b=换方式）
+  let code: string | null = null;
+  const maxResend = 3;
+  for (let attempt = 0; attempt <= maxResend; attempt++) {
+    try {
+      code = await io.enterCode(method, approaches.phone);
+      break;
+    } catch (err) {
+      if (err instanceof ResendCodeSignal && attempt >= maxResend) {
+        throw fail(`验证码重发次数已达上限（${String(maxResend)} 次）`);
+      }
+      if (err instanceof ResendCodeSignal) {
+        io.log("正在重新发送验证码…");
+        const resend = await formPost(fetch, DOUBLE_AUTH_URL, {
+          action: "SEND_CODE",
+          type: method,
+        });
+        if (resend.result !== "success") throw fail(resend.msg || "验证码重发失败");
+        io.log("已重新发送，请查收");
+        continue;
+      }
+      throw err;
+    }
+  }
+  if (!code) throw fail("用户取消登录（验证码输入）");
   const r3 = await formPost(fetch, DOUBLE_AUTH_URL, {
     action: method === "totp" ? "VERITY_TOTP_CODE" : "VERITY_CODE",
     vericode: code.trim(),
