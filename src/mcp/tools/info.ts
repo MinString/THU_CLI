@@ -10,4 +10,8 @@ export class InfoTools {
   async semester() {
     return this.withAdapter((a) => a.currentSemester());
   }
+
+  async schedule() {
+    return this.withAdapter((a) => a.schedule());
+  }
 }

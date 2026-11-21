@@ -220,3 +220,36 @@ describe("CourseType 常量", () => {
     expect(CourseType.STUDENT).toBeDefined();
   });
 });
+
+describe("parseJxrlJsonp（教务课表 JSONP）", () => {
+  const SAMPLE =
+    'm([{"nq":"2026-09-14","kssj":"08:00","jssj":"09:35","nr":"高等线性代数(1)","dd":"二教401","fl":"上课"},' +
+    '{"nq":"2026-09-15","kssj":"09:50","jssj":"11:25","nr":"英语听说交流（A）","dd":"六教6B210","fl":"上课"}])';
+
+  it("解析 JSONP 为归一化条目", async () => {
+    const { parseJxrlJsonp } = await import("../../src/core/adapters/info.adapter.js");
+    const items = parseJxrlJsonp(SAMPLE);
+    expect(items).toHaveLength(2);
+    expect(items[0]).toEqual({
+      date: "2026-09-14",
+      start: "08:00",
+      end: "09:35",
+      title: "高等线性代数(1)",
+      location: "二教401",
+      category: "上课",
+    });
+  });
+
+  it("空数组 / 非 JSONP / HTML 均降级为空", async () => {
+    const { parseJxrlJsonp } = await import("../../src/core/adapters/info.adapter.js");
+    expect(parseJxrlJsonp("m([])")).toEqual([]);
+    expect(parseJxrlJsonp("<html>login</html>")).toEqual([]);
+    expect(parseJxrlJsonp("")).toEqual([]);
+  });
+
+  it("缺字段的条目按空串兜底，不会崩", async () => {
+    const { parseJxrlJsonp } = await import("../../src/core/adapters/info.adapter.js");
+    const items = parseJxrlJsonp('m([{"nq":"2026-09-14"}])');
+    expect(items[0]).toMatchObject({ date: "2026-09-14", title: "", location: "" });
+  });
+});
