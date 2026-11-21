@@ -163,6 +163,23 @@ export function createServer(): McpServer {
   );
 
   server.registerTool(
+    "thu_info_schedule",
+    {
+      title: "教务课表",
+      description:
+        "获取本学期课表（日期、起止时间、课程名、地点、分类）。直连失败时自动尝试 WebVPN。",
+      inputSchema: {},
+    },
+    async () => {
+      try {
+        return jsonResult(await info.schedule());
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
     "thu_net_status",
     {
       title: "校园网在线状态",

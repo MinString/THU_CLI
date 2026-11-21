@@ -14,14 +14,15 @@ async function connectPair() {
 }
 
 describe("MCP Server 契约", () => {
-  it("暴露 7 个只读工具，命名统一 thu_ 前缀", async () => {
+  it("暴露 8 个只读工具，命名统一 thu_ 前缀", async () => {
     const { client, server } = await connectPair();
     try {
       const { tools } = await client.listTools();
-      expect(tools).toHaveLength(7);
+      expect(tools).toHaveLength(8);
       expect(tools.every((t) => t.name.startsWith("thu_"))).toBe(true);
       expect(tools.map((t) => t.name).sort()).toEqual([
         "thu_auth_status",
+        "thu_info_schedule",
         "thu_info_semester",
         "thu_learn_courses",
         "thu_learn_files",
