@@ -124,10 +124,20 @@ export function safeFileName(name: string, fileType = ""): string {
   return `${base}.${ext}`;
 }
 
-function daysUntil(iso: string): number | null {
+/**
+ * 距截止还剩几个**自然日**（按本地时区的日历日，不是 24 小时块）。
+ *
+ * 用 Math.round 会把 23:59 截止算成"还剩 5 天"，而实际上今天之后只剩 4 天多，
+ * 对"还剩几天交作业"这种提示是错的。这里按日历日差计算：
+ * 今天截止 → 0；明天截止 → 1；已过期 → 负数。
+ */
+export function daysUntil(iso: string, now: Date = new Date()): number | null {
   const t = Date.parse(iso);
   if (Number.isNaN(t)) return null;
-  return Math.round((t - Date.now()) / 86_400_000);
+  const target = new Date(t);
+  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round((startOfDay(target) - startOfDay(now)) / 86_400_000);
+  return diffDays;
 }
 
 export class LearnAdapter {
