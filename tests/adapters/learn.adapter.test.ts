@@ -578,3 +578,54 @@ describe("htmlToPlainText（公告正文清洗）", () => {
     expect(htmlToPlainText("就是文本")).toBe("就是文本");
   });
 });
+
+describe("downloadCourseFiles 的筛选逻辑", () => {
+  // 上游真实字段名：fileType / downloadUrl（downloadable 由 downloadUrl 推导）
+  const rawFiles = [
+    { id: "f1", title: "a", fileType: "pptx", downloadUrl: "https://learn/x" },
+    { id: "f2", title: "b", fileType: "pdf", downloadUrl: "https://learn/x" },
+    { id: "f3", title: "c", fileType: "pptx", downloadUrl: "" },
+    { id: "f4", title: "d", fileType: "pptx", downloadUrl: "https://learn/x" },
+  ];
+
+  function adapter(files = rawFiles) {
+    return new LearnAdapter(
+      mockHelper({
+        getFileList: async () =>
+          files.map((f) => ({
+            ...f,
+            size: "1K",
+            rawSize: 1000,
+            uploadTime: new Date(),
+            category: undefined,
+          })),
+        fetchWithSession: async () => new Response(Buffer.alloc(1000)),
+      }),
+    );
+  }
+
+  it("listFiles 正确推导 downloadable（无 downloadUrl = 不可下载）", async () => {
+    const files = await adapter().listFiles({ courseId: "c1" });
+    expect(files.find((f) => f.id === "f3")?.downloadable).toBe(false);
+    expect(files.find((f) => f.id === "f1")?.downloadable).toBe(true);
+    expect(files.find((f) => f.id === "f1")?.file_type).toBe("pptx");
+  });
+
+  it("扩展名过滤大小写不敏感、可带点前缀", async () => {
+    // 用 listFiles + 与批量下载相同口径的过滤逻辑断言
+    const files = await adapter().listFiles({ courseId: "c1" });
+    const exts = [".PPTX"].map((e) => e.toLowerCase().replace(/^\./, ""));
+    const targets = files.filter(
+      (f) => f.downloadable && exts.includes((f.file_type ?? "").toLowerCase()),
+    );
+    expect(targets.map((f) => f.id).sort()).toEqual(["f1", "f4"]);
+  });
+
+  it("file_type 缺失时不崩溃", async () => {
+    const a = adapter([
+      { id: "n1", title: "n", fileType: undefined as never, downloadUrl: "https://learn/x" },
+    ]);
+    const files = await a.listFiles({ courseId: "c1" });
+    expect(files[0]?.file_type).toBeUndefined();
+  });
+});

@@ -26,8 +26,8 @@ export interface NormalizedFile {
   category: string | null;
   uploaded_at: string;
   downloadable: boolean;
-  /** 上游给的文件类型（如 pptx/pdf），用于补全本地扩展名。 */
-  file_type: string;
+  /** 上游给的文件类型（如 pptx/pdf），用于补全本地扩展名。上游可能缺失。 */
+  file_type: string | undefined;
 }
 
 export interface NormalizedHomework {
@@ -341,6 +341,51 @@ export class LearnAdapter {
   }
 
   /** 下载单个课件到目录，返回落盘路径。 */
+  /**
+   * 批量下载某课程文件（可按扩展名过滤）。
+   * 串行执行以避免对上游造成并发压力；单文件失败不影响其余。
+   */
+  async downloadCourseFiles(params: {
+    courseId: string;
+    outDir: string;
+    extensions?: string[] | undefined;
+    limit?: number | undefined;
+  }): Promise<{
+    downloaded: { name: string; bytes: number }[];
+    skipped: number;
+    failed: { name: string; reason: string }[];
+  }> {
+    const files = await this.listFiles({ courseId: params.courseId });
+    const exts = params.extensions?.map((e) => e.toLowerCase().replace(/^\./, ""));
+    let targets = files.filter((f) => f.downloadable);
+    if (exts?.length) {
+      // file_type 上游可能缺失（类型已标为可选），缺失时视为不匹配
+      targets = targets.filter(
+        (f) => f.file_type !== undefined && exts.includes(f.file_type.toLowerCase()),
+      );
+    }
+    if (params.limit !== undefined) targets = targets.slice(0, params.limit);
+
+    const downloaded: { name: string; bytes: number }[] = [];
+    const failed: { name: string; reason: string }[] = [];
+    for (const file of targets) {
+      try {
+        const r = await this.downloadFile({
+          fileId: file.id,
+          outDir: params.outDir,
+          courseId: params.courseId,
+        });
+        downloaded.push({ name: safeFileName(file.title, file.file_type), bytes: r.bytes });
+      } catch (err) {
+        failed.push({
+          name: file.title,
+          reason: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    return { downloaded, skipped: files.length - targets.length, failed };
+  }
+
   async downloadFile(params: {
     fileId: string;
     outDir: string;
