@@ -1,4 +1,5 @@
 import { ThuError } from "../errors.js";
+import iconv from "iconv-lite";
 import type { Fetch } from "thu-learn-lib";
 
 /**
@@ -329,6 +330,83 @@ export function summarizeGrades(items: PortalGradeItem[]): {
     overall_gpa: overall.gpa,
     overall_credits: overall.credits,
   };
+}
+
+// ---------- 空教室 ----------
+
+export interface ClassroomState {
+  classroom: string;
+  /** 周一=1 … 周日=7。 */
+  weekday: number;
+  /** 第几节（按学校 5 节制序号）。 */
+  period: number;
+  /** true=空闲（无课），false=有课。 */
+  free: boolean;
+}
+
+/** GBK percent 编码（thu-info-app 的 arbitraryEncode 等价）。 */
+export function encodeGb2312(text: string): string {
+  return [...iconv.encode(text, "gb2312")].map((b) => "%" + b.toString(16).toUpperCase()).join("");
+}
+
+/**
+ * 查空教室：pk.classroomctrl.do（与课表同漫游链）。
+ * 返回该楼本周每天每节的占用状态。
+ */
+export async function fetchClassroomState(params: {
+  fetch: Fetch;
+  fingerPrint: string;
+  fingerGenPrint?: string | undefined;
+  fingerGenPrint3?: string | undefined;
+  building: string;
+  week: number;
+}): Promise<ClassroomState[]> {
+  const roam = await roamWithCheckSingle({
+    fetch: params.fetch,
+    fingerPrint: params.fingerPrint,
+    fingerGenPrint: params.fingerGenPrint,
+    fingerGenPrint3: params.fingerGenPrint3,
+    targetUrl:
+      "https://info.tsinghua.edu.cn/f/info/portal_fg/teacher/roamingToApp?yyfwid=287C0C6D90ABB364CD5FDF1495199962&machine=p",
+    isSolved: (url) => url.includes("zhjw.cic.tsinghua.edu.cn") && url.includes("portal3rd"),
+  });
+  if (roam.url.length === 0) throw new Error("unreachable");
+  const url =
+    `https://zhjw.cic.tsinghua.edu.cn/pk.classroomctrl.do?m=qyClassroomState` +
+    `&classroom=${encodeGb2312(params.building)}&weeknumber=${params.week}`;
+  const resp = await params.fetch(url);
+  const html = decodeGb(Buffer.from(await resp.arrayBuffer()));
+  return parseClassroomHtml(html);
+}
+
+/**
+ * 解析空教室页：每个 <td title="教室名 周X第N节,有课"> 有课；<td title="空闲"> 空闲。
+ * 教室名从行内第一个含「楼名+房间号」的 td 文本取。
+ */
+export function parseClassroomHtml(html: string): ClassroomState[] {
+  const out: ClassroomState[] = [];
+  const trs = [...html.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)];
+  const WD = ["一", "二", "三", "四", "五", "六", "日"];
+  for (const tr of trs) {
+    const tds = [...(tr[1] ?? "").matchAll(/<td([^>]*)>([\s\S]*?)<\/td>/gi)];
+    if (tds.length < 10) continue;
+    // 第一个 td 是教室名（含房间号），形如 "6A001 : 40(人)"
+    const first = tds[0];
+    const nameText = (first?.[2] ?? "").replace(/<[^>]+>/g, "").trim();
+    const nameMatch = /([A-Za-z0-9一-龥]+\d{3,4})\s*:/.exec(nameText);
+    if (!nameMatch) continue;
+    const classroom = nameMatch[1] ?? "";
+    for (const td of tds.slice(1)) {
+      const attrs = td[1] ?? "";
+      const title = /title="([^"]*)"/.exec(attrs)?.[1] ?? "";
+      if (title === "空闲") continue; // title 无节次信息，跳过空闲格
+      const m = /周([一二三四五六日])第(\d+)节/.exec(title);
+      if (!m) continue;
+      const weekday = WD.indexOf(m[1] ?? "") + 1;
+      out.push({ classroom, weekday, period: Number(m[2]), free: false });
+    }
+  }
+  return out;
 }
 
 /** GBK 解码（zhjw 页面是 gb2312/gbk）。 */
