@@ -36,7 +36,7 @@ export function registerInfoCommands(program: Command): void {
 
   info
     .command("schedule")
-    .description("课表查询（待接入，见错误提示）")
+    .description("课表查询（zhjw portal3rd）")
     .option("--date <date>", "指定日期")
     .option("--week <n>", "教学周")
     .action(async (_opts, cmd) => {
@@ -56,13 +56,35 @@ export function registerInfoCommands(program: Command): void {
 
   info
     .command("grades")
-    .description("成绩查询（待接入，见错误提示）")
-    .option("--semester <term>", "学期")
-    .action(async (_opts, cmd) => {
+    .description("成绩单与 GPA 统计（--semester 过滤学期）")
+    .option("--semester <term>", "学期（如 2026-2027-1；不传则全部）")
+    .option("--summary", "只输出 GPA 统计")
+    .action(async (opts: { semester?: string; summary?: boolean }, cmd) => {
       const g = cmd.optsWithGlobals() as GlobalOpts;
       try {
-        const items = await withAdapter((a) => a.grades());
-        emitSuccess(items, {
+        const result = await withAdapter(async (a) => {
+          const items = await a.grades();
+          const filtered = opts.semester
+            ? items.filter((x) => x.semester.includes(opts.semester ?? ""))
+            : items;
+          const { summarizeGrades } = await import("../../core/auth/zhjw-roam.js");
+          return { items: filtered, summary: summarizeGrades(filtered) };
+        });
+
+        if (opts.summary) {
+          emitSuccess(result.summary, { command: "info.grades.summary", json: g.json }, (x) =>
+            [
+              `总 GPA: ${String(x.overall_gpa)}  总学分: ${String(x.overall_credits)}  课程: ${String(x.total)} 门`,
+              ...x.by_semester.map(
+                (s) =>
+                  `  ${s.semester}: GPA ${String(s.gpa)}  学分 ${String(s.credits)}  ${String(s.courses)} 门`,
+              ),
+            ].join("\n"),
+          );
+          return;
+        }
+
+        emitSuccess(result.items, {
           command: "info.grades",
           json: g.json,
           fields: g.fields,

@@ -2,7 +2,7 @@ import { ThuError } from "../errors.js";
 import type { Learn2018Helper } from "thu-learn-lib";
 import { loadSession } from "../auth/session-store.js";
 import { fetchScheduleViaWebVpn } from "../auth/webvpn.js";
-import { fetchPortalSchedule } from "../auth/zhjw-roam.js";
+import { fetchPortalSchedule, fetchPortalGrades } from "../auth/zhjw-roam.js";
 
 /**
  * 教务（zhjw / info 门户）adapter。
@@ -162,13 +162,27 @@ export class InfoAdapter {
     return "20270301";
   }
 
-  // eslint-disable-next-line @typescript-eslint/require-await
-  async grades(): Promise<unknown[]> {
-    throw new ThuError({
-      code: "UPSTREAM_CHANGED",
-      message: "成绩查询尚未接入：需教务会话（同 schedule 的阻塞点）。",
-      action: "REPORT_BUG",
-      hint: "计划在 Phase 3 随 WebVPN 路由一起接入。",
+  /**
+   * 成绩单 + GPA：走与课表相同的 zhjw 漫游链（cj.cjCjbAll.do）。
+   * --semester 由调用方过滤。
+   */
+  async grades(): Promise<
+    { course_name: string; credit: number; grade: string; point: number; semester: string }[]
+  > {
+    const session = await loadSession();
+    if (!session) {
+      throw new ThuError({
+        code: "AUTH_REQUIRED",
+        message: "未登录。",
+        action: "ASK_USER_LOGIN",
+        hint: "请运行 `thu auth login`。",
+      });
+    }
+    return fetchPortalGrades({
+      fetch: (u, i) => this.helper.fetchWithSession(u, i),
+      fingerPrint: session.fingerPrint,
+      fingerGenPrint: session.fingerGenPrint,
+      fingerGenPrint3: session.fingerGenPrint3,
     });
   }
 

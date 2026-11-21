@@ -304,3 +304,66 @@ describe("extractPortalCells（zhjw portal3rd JS 解析）", () => {
     expect(cells).toEqual([]);
   });
 });
+
+describe("parseReportHtml + summarizeGrades（成绩单）", () => {
+  const REPORT_HTML = `
+    <table cellspacing=1>
+      <tr><th>序号</th><th>课程号</th><th>课序号</th><th>课程名</th><th>教师</th><th>学分</th><th>成绩</th><th>等级</th><th>绩点</th><th>绩点2</th><th>学期</th><th>考试性质</th><th>补考</th><th>备注</th></tr>
+      <tr>
+        <td>1</td><td>CAL1001</td><td>0</td><td>高等线性代数(1)</td><td>张友金</td><td>4.0</td>
+        <td>95</td><td>A+</td><td>4.0</td><td>4.0</td>
+        <td>2026-2027-1</td><td>必修</td><td></td><td></td>
+      </tr>
+      <tr>
+        <td>2</td><td>MAT1002</td><td>0</td><td>数学分析(1)</td><td>张</td><td>6.0</td>
+        <td>88</td><td>A-</td><td>3.8</td><td>3.8</td>
+        <td>2026-2027-1</td><td>必修</td><td></td><td></td>
+      </tr>
+      <tr>
+        <td>3</td><td>WRI1003</td><td>0</td><td>写作与沟通</td><td>邓耿</td><td>2.0</td>
+        <td>92</td><td>A</td><td>4.0</td><td>4.0</td>
+        <td>2026-2027-1</td><td>必修</td><td></td><td></td>
+      </tr>
+    </table>`;
+
+  it("解析成绩行（name/credit/grade/point/semester）", async () => {
+    const { parseReportHtml } = await import("../../src/core/auth/zhjw-roam.js");
+    const items = parseReportHtml(REPORT_HTML);
+    expect(items).toHaveLength(3);
+    expect(items[0]).toMatchObject({
+      course_name: "高等线性代数(1)",
+      credit: 4.0,
+      grade: "A+",
+      point: 4.0,
+      semester: "2026-2027-1",
+    });
+  });
+
+  it("GPA 统计：按学分加权", async () => {
+    const { parseReportHtml, summarizeGrades } = await import("../../src/core/auth/zhjw-roam.js");
+    const items = parseReportHtml(REPORT_HTML);
+    const s = summarizeGrades(items);
+    // 加权 GPA = (4*4 + 6*3.8 + 2*4) / 12 = (16+22.8+8)/12 = 46.8/12 = 3.9
+    expect(s.overall_gpa).toBe(3.9);
+    expect(s.overall_credits).toBe(12);
+    expect(s.by_semester).toHaveLength(1);
+    expect(s.by_semester[0]?.semester).toBe("2026-2027-1");
+  });
+
+  it("空表格 / 无 cellspacing 返回空数组", async () => {
+    const { parseReportHtml } = await import("../../src/core/auth/zhjw-roam.js");
+    expect(parseReportHtml("<html>登录超时</html>")).toEqual([]);
+    expect(parseReportHtml("<table><tr><td>x</td></tr></table>")).toEqual([]);
+  });
+
+  it("多学期分组", async () => {
+    const { summarizeGrades } = await import("../../src/core/auth/zhjw-roam.js");
+    const items = [
+      { course_name: "a", credit: 3, grade: "A", point: 4, semester: "2026-2027-1" },
+      { course_name: "b", credit: 2, grade: "B", point: 3, semester: "2025-2026-2" },
+    ];
+    const s = summarizeGrades(items);
+    expect(s.by_semester).toHaveLength(2);
+    expect(s.by_semester[0]?.semester).toBe("2026-2027-1"); // 新学期在前
+  });
+});

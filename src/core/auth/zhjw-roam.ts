@@ -20,6 +20,10 @@ export const INFO_ROAMING_APP =
   "https://info.tsinghua.edu.cn/f/info/portal_fg/teacher/roamingToApp?yyfwid=287C0C6D90ABB364CD5FDF1495199962&machine=p";
 export const INFO_ROAMING_ENTRY_HOST = "https://info.tsinghua.edu.cn";
 
+/** zhjw 成绩单页（本科，中文成绩）。 */
+export const ZHJW_REPORT_URL =
+  "https://zhjw.cic.tsinghua.edu.cn/cj.cjCjbAll.do?m=bks_cjdcx&cjdlx=zw&flag=di1";
+
 export interface PortalCourseCell {
   /** 第几节（1-based）。 */
   period: number;
@@ -166,9 +170,9 @@ export async function roamWithCheckSingle(params: {
     if (html.includes("i_user")) {
       throw new ThuError({
         code: "AUTH_REQUIRED",
-        message: "统一身份认证要求密码登录（信任设备通道不可用）。",
+        message: "统一身份认证会话已过期（约 2 小时寿命），需要重新登录。",
         action: "ASK_USER_LOGIN",
-        hint: "请运行 `thu auth login`。",
+        hint: "请运行 `thu auth login`（输一次密码后所有链路免密约 2 小时）。",
       });
     }
   }
@@ -207,6 +211,124 @@ export async function fetchPortalSchedule(params: {
   const buf = Buffer.from(await pageResp.arrayBuffer());
   const html = decodeGb(buf);
   return extractPortalCells(html);
+}
+
+/**
+ * 抓成绩单：与课表同一漫游链，落到 cj.cjCjbAll.do。
+ * 解析 [cellspacing=1] 表格行（thu-info-app 的口径）：
+ *   td[3]=课程名 td[5]=学分 td[7]=成绩 td[9]=绩点 td[11]=学期
+ */
+export async function fetchPortalGrades(params: {
+  fetch: Fetch;
+  fingerPrint: string;
+  fingerGenPrint?: string | undefined;
+  fingerGenPrint3?: string | undefined;
+}): Promise<PortalGradeItem[]> {
+  const roam = await roamWithCheckSingle({
+    fetch: params.fetch,
+    fingerPrint: params.fingerPrint,
+    fingerGenPrint: params.fingerGenPrint,
+    fingerGenPrint3: params.fingerGenPrint3,
+    targetUrl: ZHJW_REPORT_URL,
+    isSolved: (url, html) => url.includes("cj.cjCjbAll") && html.includes("cellspacing"),
+  });
+  // isSolved 返回的 html 可能是 UTF-8 误读的 GBK——重新按 GBK 拉
+  const pageResp = await params.fetch(roam.url.replace(/;jsessionid=[^?]+/, ""));
+  const html = decodeGb(Buffer.from(await pageResp.arrayBuffer()));
+  return parseReportHtml(html);
+}
+
+export interface PortalGradeItem {
+  course_name: string;
+  credit: number;
+  grade: string;
+  point: number;
+  semester: string;
+}
+
+/** 解析成绩单 HTML 表格。 */
+export function parseReportHtml(html: string): PortalGradeItem[] {
+  const rows: PortalGradeItem[] = [];
+  // [cellspacing=1] 表格（thu-info-app 同款选择器）；无 cheerio 时手写行解析
+  const table = /<table[^>]*cellspacing=1[\s\S]*?<\/table>/i.exec(html)?.[0];
+  if (!table) return rows;
+  const trs = [...table.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)];
+
+  // 用表头定位列索引（真实表格列序可能变化，靠表头名比硬编码索引稳）
+  const headerCells = [...(trs[0]?.[1] ?? "").matchAll(/<t[hd][^>]*>([\s\S]*?)<\/t[hd]>/gi)].map(
+    (m) => (m[1] ?? "").replace(/<[^>]+>/g, "").trim(),
+  );
+  const col = (name: string): number => headerCells.findIndex((h) => h.includes(name));
+  const idx = {
+    name: col("课程名"),
+    credit: col("学分"),
+    grade: col("等级") >= 0 ? col("等级") : col("成绩"),
+    point: col("绩点"),
+    semester: col("学期"),
+  };
+  if (idx.name === -1 || idx.grade === -1) return rows;
+
+  for (const tr of trs.slice(1)) {
+    if (/th[\s>]/i.test(tr[1] ?? "")) continue;
+    const tds = [...(tr[1] ?? "").matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)].map((m) =>
+      (m[1] ?? "")
+        .replace(/<[^>]+>/g, "")
+        .replace(/&nbsp;/g, " ")
+        .trim(),
+    );
+    const name = tds[idx.name] ?? "";
+    const grade = tds[idx.grade] ?? "";
+    if (!name || !grade) continue;
+    const point = Number(tds[idx.point]);
+    rows.push({
+      course_name: name,
+      credit: Number(tds[idx.credit]) || 0,
+      grade,
+      point: Number.isFinite(point) ? point : 0,
+      semester: tds[idx.semester] ?? "",
+    });
+  }
+  return rows;
+}
+
+/** GPA 统计（新绩点口径，按学期分组）。 */
+export function summarizeGrades(items: PortalGradeItem[]): {
+  total: number;
+  by_semester: {
+    semester: string;
+    courses: number;
+    credits: number;
+    gpa: number;
+    average: number;
+  }[];
+  overall_gpa: number;
+  overall_credits: number;
+} {
+  const map = new Map<string, PortalGradeItem[]>();
+  for (const it of items) {
+    map.set(it.semester, [...(map.get(it.semester) ?? []), it]);
+  }
+  const calc = (list: PortalGradeItem[]) => {
+    const credits = list.reduce((a, b) => a + b.credit, 0);
+    const weighted = list.reduce((a, b) => a + b.point * b.credit, 0);
+    const sum = list.reduce((a, b) => a + b.point, 0);
+    return {
+      courses: list.length,
+      credits,
+      gpa: credits > 0 ? Number((weighted / credits).toFixed(2)) : 0,
+      average: list.length > 0 ? Number((sum / list.length).toFixed(2)) : 0,
+    };
+  };
+  const by_semester = [...map.entries()]
+    .sort(([a], [b]) => b.localeCompare(a))
+    .map(([semester, list]) => ({ semester, ...calc(list) }));
+  const overall = calc(items);
+  return {
+    total: items.length,
+    by_semester,
+    overall_gpa: overall.gpa,
+    overall_credits: overall.credits,
+  };
 }
 
 /** GBK 解码（zhjw 页面是 gb2312/gbk）。 */
