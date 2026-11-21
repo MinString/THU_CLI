@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CourseType,
+  daysUntil,
   mapLearnError,
   LearnAdapter,
   safeFileName,
@@ -293,5 +294,37 @@ describe("safeFileName（下载文件名安全）", () => {
 
   it("控制字符被剔除", () => {
     expect(safeFileName("a\u0000b\u001fc.pdf", "")).toBe("abc.pdf");
+  });
+});
+
+describe("daysUntil（自然日，非 24 小时块）", () => {
+  const now = new Date(2026, 10, 21, 10, 0, 0); // 2026-11-21 10:00 本地
+
+  it("今天截止 → 0（而不是被四舍五入成 1）", () => {
+    const today2359 = new Date(2026, 10, 21, 23, 59, 0);
+    expect(daysUntil(today2359.toISOString(), now)).toBe(0);
+  });
+
+  it("明天截止 → 1", () => {
+    expect(daysUntil(new Date(2026, 10, 22, 9, 0, 0).toISOString(), now)).toBe(1);
+  });
+
+  it("昨天已过期 → -1", () => {
+    expect(daysUntil(new Date(2026, 10, 20, 23, 59, 0).toISOString(), now)).toBe(-1);
+  });
+
+  it("跨月/跨年正确", () => {
+    expect(daysUntil(new Date(2026, 11, 1, 0, 1, 0).toISOString(), now)).toBe(10);
+    expect(daysUntil(new Date(2027, 0, 2, 0, 0, 0).toISOString(), now)).toBe(42);
+  });
+
+  it("23:59 截止不会被算多一天（旧实现的 bug）", () => {
+    const late2359 = new Date(2026, 10, 25, 23, 59, 0);
+    // 21→25 是 4 个自然日差，旧实现返回 5
+    expect(daysUntil(late2359.toISOString(), now)).toBe(4);
+  });
+
+  it("非法日期 → null", () => {
+    expect(daysUntil("not-a-date", now)).toBeNull();
   });
 });
