@@ -1,5 +1,5 @@
 import QRCode from "qrcode";
-import type { Command } from "commander";
+import { Command } from "commander";
 import { ThuError } from "../../core/errors.js";
 import { logger } from "../../core/logger.js";
 import {
@@ -10,6 +10,7 @@ import {
   loadPasskeyFile,
   saveSession,
 } from "../../core/auth/session-store.js";
+import { clearPasskey } from "../../core/auth/passkey.js";
 import {
   createLearnHelperFromSession,
   enrollPasskeyAfterLogin,
@@ -287,6 +288,83 @@ export function registerAuthCommands(program: Command): void {
         );
       } catch (err) {
         emitError(err, globalOpts.json);
+      }
+    });
+
+  auth
+    .command("passkey")
+    .description("本机 Passkey 管理（status 查看 / delete 删除）")
+    .addHelpText(
+      "after",
+      [
+        "",
+        "说明:",
+        "  - Passkey 是本机的免密码登录凭据（文件 0600，私钥加密存储）",
+        "  - 已有 Passkey 时 `thu auth login` 会提示开启选项；再次登录**不需要**重新注册，",
+        "    重新注册会生成新密钥对并替换本机文件（旧凭据在学校侧仍存在，可在 id 页面管理）",
+        "  - `delete` 只删除本机文件；学校侧的凭据需在统一身份认证页面手动解绑",
+        "",
+        "示例:",
+        "  $ thu auth passkey status",
+        "  $ thu auth passkey delete",
+      ].join("\n"),
+      )
+    .addCommand(
+      (() => {
+        const pk = new Command("status")
+          .description("查看本机 Passkey 状态")
+          .action(async (_o, cmd2) => {
+            const g = cmd2.optsWithGlobals() as { json?: boolean };
+            try {
+              const stored = await loadPasskeyFile();
+              const maskUser = (u: string): string =>
+                u.length > 6 ? `${u.slice(0, 4)}***${u.slice(-2)}` : "***";
+              emitSuccess(
+                stored
+                  ? {
+                      exists: true,
+                      name: stored.name,
+                      user: maskUser(stored.userId),
+                      counter: stored.counter,
+                      created_at: stored.createdAt,
+                    }
+                  : { exists: false },
+                { command: "auth.passkey.status", json: g.json },
+                (d) =>
+                  d.exists
+                    ? `Passkey 已开启: ${d.name}（用户 ${d.user}，签名计数 ${String(d.counter)}，创建于 ${d.created_at}）\n下次可用 \`thu auth login --passkey\` 免密码登录。\n重新登录**不需要**重新注册 Passkey；如需换新密钥可先 delete 再登录后重新开启。`
+                    : "本机没有 Passkey。登录后可开启（`thu auth login` 会有提示）。",
+              );
+            } catch (err) {
+              emitError(err, g.json);
+            }
+          });
+        return pk;
+      })(),
+    )
+    .command("delete")
+    .description("删除本机 Passkey 文件（不影响学校侧已注册的凭据）")
+    .action(async (_o, cmd) => {
+      const g = cmd.optsWithGlobals() as { json?: boolean };
+      try {
+        const stored = await loadPasskeyFile();
+        if (!stored) {
+          emitSuccess(
+            { deleted: false, existed: false },
+            { command: "auth.passkey.delete", json: g.json },
+            () => "本机本来就没有 Passkey。",
+          );
+          return;
+        }
+        await clearPasskey();
+        emitSuccess(
+          { deleted: true, existed: true, name: stored.name },
+          { command: "auth.passkey.delete", json: g.json },
+          () =>
+            `已删除本机 Passkey（${stored.name}）。\n注意：学校侧凭据未删除，如需彻底解绑请在统一身份认证页面操作。\n下次登录请用密码或扫码。`,
+        );
+      } catch (err) {
+        emitError(err, g.json);
       }
     });
 }
