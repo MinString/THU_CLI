@@ -23,6 +23,9 @@
 ## 命令速查
 
 ```bash
+# 一次拿全（推荐 Agent 首选）
+thu brief                       # 今日课程 + 作业紧迫度 + 未读公告 + 校园网
+
 # 会话
 thu auth status                 # 探活（别用 login，那是人类交互入口）
 thu auth logout
@@ -31,6 +34,9 @@ thu auth logout
 thu learn courses
 thu learn hw --unsubmitted --due-within 7
 thu learn notices --unread --since 2026-11-01
+thu learn hw --summary          # 作业汇总（逾期/今天/3天/7天分桶 + 平均分）
+thu learn discussions           # 讨论区
+thu learn questionnaires --unsubmitted
 thu learn files --course 2026-2027-1152226207
 thu learn download <file-id> --out ./docs
 
@@ -38,8 +44,10 @@ thu learn download <file-id> --out ./docs
 thu info semester               # 当前/下一学期
 thu info schedule               # 未接入（exit 7，hint 指向 learn courses）
 
-# 校园网
+# 校园网 / WebVPN
 thu net status                  # 在线状态、IP、流量（无需登录）
+thu webvpn status               # 是否持有 WebVPN 会话
+thu webvpn url <校内URL>         # 转成反代地址
 ```
 
 ## MCP（推荐给 Agent）
