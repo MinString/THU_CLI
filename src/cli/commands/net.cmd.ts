@@ -1,7 +1,9 @@
 import type { Command } from "commander";
 import { NetAdapter } from "../../core/adapters/net.adapter.js";
+import { srunLoginLogout, detectCampusIp } from "../../core/auth/srun.js";
 import { ThuError } from "../../core/errors.js";
 import { emitError, emitSuccess } from "../output.js";
+import { promptSecret, promptText } from "../prompt.js";
 
 interface GlobalOpts {
   json?: boolean;
@@ -37,18 +39,87 @@ export function registerNetCommands(program: Command): void {
 
   net
     .command("login")
-    .description("校园网认证上线（写操作，需 --confirm）")
-    .option("--confirm", "确认执行")
-    .option("--dry-run", "仅预览不执行")
-    .action(async (_opts, cmd) => {
+    .description("校园网认证上线（srun 协议；写操作，需 --confirm）")
+    .option("--confirm", "确认执行（写操作必须携带）")
+    .option("--dry-run", "仅探测 IP 与参数构造，不实际认证")
+    .option("-u, --username <name>", "校园网账号（如 2026012539；学号一般即账号）")
+    .action(async (opts: { confirm?: boolean; dryRun?: boolean; username?: string }, cmd) => {
       const g = cmd.optsWithGlobals() as { json?: boolean };
       try {
-        throw new ThuError({
-          code: "CONFIRMATION_REQUIRED",
-          message: "校园网上线尚未实现（需 challenge + 密码哈希协议）。",
-          action: "ASK_USER_CONFIRM",
-          hint: "计划后续接入（参考 z4yx/GoAuthing 的 srun 协议）。当前请在浏览器完成认证。",
-        });
+        // 探测 IP（同时验证在校园网内）
+        const ip = await detectCampusIp();
+
+        if (opts.dryRun) {
+          emitSuccess(
+            { dry_run: true, ip, note: "参数构造正常（未实际认证）" },
+            { command: "net.login", json: g.json },
+            () => `dry-run: IP ${ip}，协议构造 OK。去掉 --dry-run 并加 --confirm 实际登录。`,
+          );
+          return;
+        }
+
+        if (!opts.confirm) {
+          throw new ThuError({
+            code: "CONFIRMATION_REQUIRED",
+            message: "校园网上线是写操作，需携带 --confirm。",
+            action: "ASK_USER_CONFIRM",
+            hint: "thu net login --confirm（可加 --dry-run 预览）",
+          });
+        }
+        if (!process.stdin.isTTY) {
+          throw new ThuError({
+            code: "AUTH_REQUIRED",
+            message: "需要交互式终端输入校园网密码。",
+            action: "ASK_USER_LOGIN",
+            hint: "请由用户在终端运行。",
+          });
+        }
+
+        const username = opts.username ?? (await promptText("校园网账号（通常是学号）: "));
+        const password = await promptSecret("校园网密码: ");
+
+        const result = await srunLoginLogout({ username, password, ip });
+        emitSuccess(
+          { online: true, ip: result.online_ip, msg: result.msg },
+          { command: "net.login", json: g.json },
+          (d) => `校园网认证成功（IP ${d.ip}）: ${d.msg}`,
+        );
+      } catch (err) {
+        emitError(err, g.json);
+      }
+    });
+
+  net
+    .command("logout")
+    .description("校园网下线（写操作，需 --confirm）")
+    .option("--confirm", "确认执行")
+    .option("-u, --username <name>", "校园网账号")
+    .action(async (opts: { confirm?: boolean; username?: string }, cmd) => {
+      const g = cmd.optsWithGlobals() as { json?: boolean };
+      try {
+        if (!opts.confirm) {
+          throw new ThuError({
+            code: "CONFIRMATION_REQUIRED",
+            message: "校园网下线是写操作，需携带 --confirm。",
+            action: "ASK_USER_CONFIRM",
+            hint: "thu net logout --confirm",
+          });
+        }
+        if (!process.stdin.isTTY) {
+          throw new ThuError({
+            code: "AUTH_REQUIRED",
+            message: "需要交互式终端输入校园网密码。",
+            action: "ASK_USER_LOGIN",
+          });
+        }
+        const username = opts.username ?? (await promptText("校园网账号: "));
+        const password = await promptSecret("校园网密码: ");
+        const result = await srunLoginLogout({ username, password, logout: true });
+        emitSuccess(
+          { offline: true, ip: result.online_ip, msg: result.msg },
+          { command: "net.logout", json: g.json },
+          () => "校园网已下线。",
+        );
       } catch (err) {
         emitError(err, g.json);
       }

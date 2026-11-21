@@ -292,6 +292,43 @@ export function registerAuthCommands(program: Command): void {
     });
 
   auth
+    .command("refresh")
+    .description("用现有 id 会话静默续期各子系统（learn 漫游链）")
+    .action(async (_o, cmd) => {
+      const g = cmd.optsWithGlobals() as { json?: boolean };
+      try {
+        const { createLearnHelperFromSession } = await import("../../core/auth/helper-factory.js");
+        const { helper } = await createLearnHelperFromSession();
+        // 走一次漫游链（checkSingle）刷新 zhjw 会话
+        const { roamWithCheckSingle, INFO_ROAMING_APP } =
+          await import("../../core/auth/zhjw-roam.js");
+        const { loadSession } = await import("../../core/auth/session-store.js");
+        const session = await loadSession();
+        if (!session)
+          throw new ThuError({
+            code: "AUTH_REQUIRED",
+            message: "未登录",
+            action: "ASK_USER_LOGIN",
+          });
+        await roamWithCheckSingle({
+          fetch: (u, i) => helper.fetchWithSession(u, i),
+          fingerPrint: session.fingerPrint,
+          fingerGenPrint: session.fingerGenPrint,
+          fingerGenPrint3: session.fingerGenPrint3,
+          targetUrl: INFO_ROAMING_APP,
+          isSolved: (url) => url.includes("zhjw.cic.tsinghua.edu.cn") && url.includes("portal3rd"),
+        });
+        emitSuccess(
+          { refreshed: true },
+          { command: "auth.refresh", json: g.json },
+          () => "各子系统会话已续期（zhjw/info 漫游 OK）。",
+        );
+      } catch (err) {
+        emitError(err, g.json);
+      }
+    });
+
+  auth
     .command("passkey")
     .description("本机 Passkey 管理（status 查看 / delete 删除）")
     .addHelpText(
