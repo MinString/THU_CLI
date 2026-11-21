@@ -166,6 +166,40 @@ export function registerLearnCommands(program: Command): void {
   }
 
   learn
+    .command("download-course")
+    .description("批量下载某课程的全部文件（可过滤扩展名）")
+    .requiredOption("--course <id>", "课程 id")
+    .requiredOption("--out <dir>", "保存目录")
+    .option("--ext <list>", "只要这些扩展名，逗号分隔（如 pptx,pdf）")
+    .option("--max <n>", "最多下载几个（与全局 --limit 区分）")
+    .action(async (opts: { course: string; out: string; ext?: string; max?: string }, cmd) => {
+      const g = cmd.optsWithGlobals() as GlobalOpts;
+      try {
+        const limit = opts.max === undefined ? undefined : Number.parseInt(opts.max, 10);
+        const result = await withAdapter((a) =>
+          a.downloadCourseFiles({
+            courseId: opts.course,
+            outDir: opts.out,
+            extensions: opts.ext
+              ?.split(",")
+              .map((x) => x.trim())
+              .filter(Boolean),
+            limit: Number.isFinite(limit) ? limit : undefined,
+          }),
+        );
+        emitSuccess(result, { command: "learn.download-course", json: g.json }, (d) =>
+          [
+            `已下载 ${String(d.downloaded.length)} 个文件（跳过 ${String(d.skipped)}）`,
+            ...d.downloaded.map((f) => `  ✅ ${f.name}  ${String(f.bytes)} 字节`),
+            ...d.failed.map((f) => `  ❌ ${f.name}: ${f.reason}`),
+          ].join("\n"),
+        );
+      } catch (err) {
+        emitError(err, g.json);
+      }
+    });
+
+  learn
     .command("hw-download")
     .description("下载某次作业的教师附件（题目文档）")
     .requiredOption("--course <id>", "课程 id")
