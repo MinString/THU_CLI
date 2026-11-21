@@ -4,6 +4,7 @@ import { ThuError } from "../errors.js";
 import { runDoubleAuth, type DoubleAuthIO } from "./double-auth.js";
 import { runSmrzLogin } from "./smrz.js";
 import { enrollPasskey, loadPasskey, verifyPasskeyLogin } from "./passkey.js";
+import { establishWebVpnSession } from "./webvpn.js";
 import {
   cloneJar,
   generateFingerPrint,
@@ -297,4 +298,44 @@ export function mapLoginError(err: unknown): ThuError {
     hint: "发生未预期内部错误。",
     cause: err,
   });
+}
+
+/**
+ * 在已有 learn 会话基础上，用同一份密码额外建立 WebVPN 会话。
+ * 失败不抛错（WebVPN 是增量能力，不应阻塞主登录）。
+ */
+export async function tryEstablishWebVpn(params: {
+  username: string;
+  password: string;
+  fingerPrint: string;
+  fingerGenPrint?: string;
+  fingerGenPrint3?: string;
+  opts?: StateDirOptions;
+}): Promise<{ ok: boolean; reason?: string }> {
+  const session = await loadSession(params.opts);
+  const helper = new Learn2018Helper({ cookieJar: session ? cloneJar(session.learnJar) : {} });
+  try {
+    const result = await establishWebVpnSession({
+      fetch: (url, init) => helper.fetchWithSession(url, init),
+      username: params.username,
+      password: params.password,
+      fingerPrint: params.fingerPrint,
+      fingerGenPrint: params.fingerGenPrint,
+      fingerGenPrint3: params.fingerGenPrint3,
+      getCookie: (host, name) => helper.getCookieJar()[host]?.[name],
+    });
+    if (result.established && session) {
+      await saveSession(
+        {
+          ...session,
+          learnJar: structuredClone(helper.getCookieJar()),
+          updatedAt: new Date().toISOString(),
+        },
+        params.opts,
+      );
+    }
+    return result.established ? { ok: true } : { ok: false, reason: "未获得 WebVPN ticket" };
+  } catch (err) {
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
 }
