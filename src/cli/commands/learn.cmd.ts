@@ -88,7 +88,7 @@ export function registerLearnCommands(program: Command): void {
                   `共 ${d.length} 项作业:`,
                   ...d.map(
                     (h) =>
-                      `  [${h.submitted ? "已交" : "未交"}] ${h.course_name} / ${h.title}  截止 ${h.deadline.slice(0, 16).replace("T", " ")}${h.days_left !== null ? `（剩 ${h.days_left} 天）` : ""}`,
+                      `  [${h.submitted ? "已交" : "未交"}] ${h.course_name} / ${h.title}  ${h.id}  截止 ${h.deadline.slice(0, 16).replace("T", " ")}${h.days_left !== null ? `（剩 ${h.days_left} 天）` : ""}${h.attachment ? `  📎 ${h.attachment.name}` : ""}`,
                   ),
                 ].join("\n"),
         );
@@ -126,6 +126,38 @@ export function registerLearnCommands(program: Command): void {
                       `  [${n.has_read ? "已读" : "未读"}] ${n.course_name} / ${n.title}  ${n.published_at.slice(0, 10)}`,
                   ),
                 ].join("\n"),
+        );
+      } catch (err) {
+        emitError(err, g.json);
+      }
+    });
+
+  interface HwDownloadOpts {
+    course: string;
+    homework: string;
+    out: string;
+  }
+
+  learn
+    .command("hw-download")
+    .description("下载某次作业的教师附件（题目文档）")
+    .requiredOption("--course <id>", "课程 id")
+    .requiredOption("--homework <id>", "作业 id（thu learn hw 里可见）")
+    .requiredOption("--out <dir>", "保存目录")
+    .action(async (opts: HwDownloadOpts, cmd) => {
+      const g = cmd.optsWithGlobals() as GlobalOpts;
+      try {
+        const result = await withAdapter((a) =>
+          a.downloadHomeworkAttachment({
+            homeworkId: opts.homework,
+            courseId: opts.course,
+            outDir: opts.out,
+          }),
+        );
+        emitSuccess(
+          { path: result.path, bytes: result.bytes, name: result.name },
+          { command: "learn.hw-download", json: g.json },
+          (d) => `已下载 ${d.path}（${String(d.bytes)} 字节）`,
         );
       } catch (err) {
         emitError(err, g.json);
