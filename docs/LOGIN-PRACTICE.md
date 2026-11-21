@@ -37,8 +37,42 @@ npm run dev -- auth login
 ## Passkey（无密码登录）
 
 密码/扫码登录成功后会自动询问「是否在本机开启 Passkey」。
-开启后 `~/.local/state/thu-cli/passkey.json`（0600）保存 P-256 私钥，签名计数器单调递增。
-协议：`/api/webauthn/login/options` → ES256 断言 → `/api/webauthn/login/verify` → 提交登录表单（`i_pass` = SM2(用户名)）。
+
+### 私钥保护（重要）
+
+`passkey.json` **不含明文私钥**，落盘的是 AES-256-GCM 密文：
+
+```json
+{
+  "v": 1,
+  "alg": "aes-256-gcm",
+  "source": "keyring",
+  "iv": "...",
+  "tag": "...",
+  "ciphertext": "..."
+}
+```
+
+- **主密钥不落盘**：存系统密钥环（Linux `secret-tool`/libsecret，macOS `security`）
+- 密钥环不可用 → 降级 scrypt（N=2^15）口令派生；**绝不回落明文**
+- AAD 绑定用途 + GCM 认证标签，文件被篡改会直接拒绝解密
+- 查看/清理：`secret-tool search service thu-cli account passkey-master-key`
+
+> 威胁模型：仅文件泄露（误备份、同步到云盘）不足以伪造登录 —— 还需要拿到系统密钥环里的主密钥。
+
+协议：`/api/webauthn/login/options` → ES256 断言（计数器单调递增）→ `/api/webauthn/login/verify` → 提交登录表单（`i_pass` = SM2(用户名)）。
+
+## 登录失败会退回上一层（不会直接退出）
+
+| 失败                        | 回退到                               | 次数 |
+| --------------------------- | ------------------------------------ | ---- |
+| 密码/账号错误               | 重新输入账号密码（默认保留上次账号） | 3    |
+| 验证码错误/过期             | 重新选择二次认证方式                 | 3    |
+| 验证码阶段输入 `r`          | 重新发送验证码                       | 3    |
+| 验证码阶段输入 `b`          | 换一种验证方式                       | —    |
+| 扫码过期 / Passkey 不可用   | 回到登录方式选择                     | 3    |
+| 网络/超时                   | 整轮重来                             | 2    |
+| 用户 `q` / Ctrl+C、上游改版 | 立即退出                             | —    |
 
 ## 实名认证扫码协议
 
