@@ -254,3 +254,53 @@ describe("fetchScheduleViaWebVpn（教务漫游）", () => {
     expect(roamVisit).toContain(WEBVPN_HOST); // 已转反代
   });
 });
+
+describe("extractPortalCells（zhjw portal3rd JS 解析）", () => {
+  // 真实页面结构（GBK 页面，这里直接用可读字符串模拟结构）
+  const SAMPLE = `
+    strHTML=""; strHTML1="";
+    strHTML1 += "；吴烨"; strHTML1 += "；任选"; strHTML1 += "；前八周"; strHTML1 +="；三教3307";
+    if(strHTML1 != "") { strHTML1 = "(" + strHTML1.substr(1) + ")"; }
+    strHTML += "<a class='mainHref' href='js.vjsKcbBs.do?m=showToXs&p_id=x'> ";
+    strHTML += '<span onmouseover="return overlib(1);">环境物联网与大数据';
+    strHTML += "</span>"; strHTML += "</a>";
+    document.getElementById('a6_2').innerHTML += strHTML+"<br>";
+    strHTML=""; strHTML1="";
+    strHTML1 += "；董汀"; strHTML1 += "；任选"; strHTML1 += "；8周"; strHTML1 +="；六教6C300";
+    strHTML += '<span onmouseover="return overlib(2);">形势与政策（1）-秋';
+    document.getElementById('a4_6').innerHTML += strHTML+"<br>";
+    strHTML=""; strHTML1="";
+    strHTML1 += "；董汀"; strHTML1 += "；任选"; strHTML1 += "；1-7周"; strHTML1 +="；雨课堂";
+    strHTML += '<span onmouseover="return overlib(3);">形势与政策（1）-秋';
+    document.getElementById('a4_6').innerHTML += strHTML+"<br>";
+  `;
+
+  it("解析格子与 4 字段记录", async () => {
+    const { extractPortalCells } = await import("../../src/core/auth/zhjw-roam.js");
+    const cells = extractPortalCells(SAMPLE);
+    expect(cells).toHaveLength(2);
+    const a62 = cells.find((c) => c.period === 6 && c.weekday === 2);
+    expect(a62?.entries[0]).toMatchObject({
+      teacher: "吴烨",
+      nature: "任选",
+      weeks: "前八周",
+      location: "三教3307",
+    });
+    // 同格子两条记录（a4_6 出现两次）
+    const a46 = cells.find((c) => c.period === 4 && c.weekday === 6);
+    expect(a46?.entries).toHaveLength(2);
+  });
+
+  it("课程名从 span 提取", async () => {
+    const { extractPortalCells } = await import("../../src/core/auth/zhjw-roam.js");
+    const cells = extractPortalCells(SAMPLE);
+    const a62 = cells.find((c) => c.period === 6 && c.weekday === 2);
+    expect(a62?.entries[0]?.course_name).toContain("环境物联网");
+  });
+
+  it("无课格子不出现在结果里", async () => {
+    const { extractPortalCells } = await import("../../src/core/auth/zhjw-roam.js");
+    const cells = extractPortalCells("<div>no data</div>");
+    expect(cells).toEqual([]);
+  });
+});

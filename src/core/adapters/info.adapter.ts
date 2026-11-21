@@ -1,6 +1,8 @@
 import { ThuError } from "../errors.js";
 import type { Learn2018Helper } from "thu-learn-lib";
+import { loadSession } from "../auth/session-store.js";
 import { fetchScheduleViaWebVpn } from "../auth/webvpn.js";
+import { fetchPortalSchedule } from "../auth/zhjw-roam.js";
 
 /**
  * 教务（zhjw / info 门户）adapter。
@@ -103,7 +105,34 @@ export class InfoAdapter {
       failures.push(`直连: ${err instanceof Error ? err.message : String(err)}`);
     }
 
-    // 路径 2：WebVPN 漫游（需先 thu webvpn login）
+    // 路径 2：zhjw portal3rd 页面漫游（info 换票 + checkSingle 免密，实测最稳）
+    try {
+      const session = await loadSession();
+      if (!session) throw new ThuError({ code: "AUTH_REQUIRED", message: "未登录" });
+      const cells = await fetchPortalSchedule({
+        fetch: (u, i) => this.helper.fetchWithSession(u, i),
+        fingerPrint: session.fingerPrint,
+        fingerGenPrint: session.fingerGenPrint,
+        fingerGenPrint3: session.fingerGenPrint3,
+      });
+      // 归一化：格子 → 条目（course_name/period→时间占位）
+      const items = cells.flatMap((c) =>
+        c.entries.map((e) => ({
+          date: "", // portal 页面无具体日期，只有周次
+          start: `${String(c.period).padStart(2, "0")}:00`,
+          end: "",
+          title: e.course_name,
+          location: e.location,
+          category: `${e.weeks}｜${e.teacher}｜${e.nature}`,
+        })),
+      );
+      if (items.length > 0) return items;
+      failures.push("portal: 空数据");
+    } catch (err) {
+      failures.push(`portal: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    // 路径 3：WebVPN 漫游（jxmh JSON，需 thu webvpn login）
     try {
       const text = await fetchScheduleViaWebVpn({
         fetch: (u, i) => this.helper.fetchWithSession(u, i),
