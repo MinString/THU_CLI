@@ -3,6 +3,7 @@ import {
   coursesOnWeekday,
   parseSlot,
   teachingWeekOf,
+  termPhaseOf,
   weeksInclude,
 } from "../../src/core/adapters/schedule-parse.js";
 
@@ -124,5 +125,29 @@ describe("teachingWeekOf（教学周推算）", () => {
 
   it("非法日期 → null", () => {
     expect(teachingWeekOf("bad", "worse", new Date())).toBeNull();
+  });
+});
+
+describe("termPhaseOf（学期阶段）", () => {
+  const start = "2026-09-12";
+  const end = "2027-02-14";
+
+  it("前 16 周 → teaching", () => {
+    expect(termPhaseOf(start, end, new Date("2026-11-21"))).toBe("teaching");
+    expect(termPhaseOf(start, end, new Date("2026-12-27"))).toBe("teaching"); // 第16周
+  });
+
+  it("第 17 周起 → exam（考试周，不排课）", () => {
+    expect(termPhaseOf(start, end, new Date("2027-01-10"))).toBe("exam");
+    expect(termPhaseOf(start, end, new Date("2027-01-20"))).toBe("exam");
+  });
+
+  it("开学前 → before，学期后 → after", () => {
+    expect(termPhaseOf(start, end, new Date("2026-08-01"))).toBe("before");
+    expect(termPhaseOf(start, end, new Date("2027-03-01"))).toBe("after");
+  });
+
+  it("自定义教学周长度", () => {
+    expect(termPhaseOf(start, end, new Date("2026-12-27"), 15)).toBe("exam");
   });
 });
