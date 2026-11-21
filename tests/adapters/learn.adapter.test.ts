@@ -328,3 +328,82 @@ describe("daysUntil（自然日，非 24 小时块）", () => {
     expect(daysUntil("not-a-date", now)).toBeNull();
   });
 });
+
+describe("summarizeHomework（作业汇总）", () => {
+  const mk = (over: Record<string, unknown>) => ({
+    id: "x",
+    course_id: "c",
+    course_name: "课",
+    title: "t",
+    deadline: new Date().toISOString(),
+    submitted: false,
+    graded: false,
+    grade: null,
+    late_deadline: null,
+    days_left: 5,
+    attachment: null,
+    ...over,
+  });
+
+  it("分桶统计正确（逾期/今天/3 天/7 天）", () => {
+    const a = new LearnAdapter(mockHelper());
+    const items = [
+      mk({ id: "1", days_left: -3 }), // 逾期
+      mk({ id: "2", days_left: 0 }), // 今天
+      mk({ id: "3", days_left: 2 }), // 3 天内
+      mk({ id: "4", days_left: 6 }), // 7 天内
+      mk({ id: "5", days_left: 30 }), // 更远
+      mk({ id: "6", submitted: true, days_left: -1 }), // 已交（不计入未交桶）
+    ];
+    const s = a.summarizeHomework(items);
+    expect(s).toMatchObject({
+      total: 6,
+      submitted: 1,
+      unsubmitted: 5,
+      overdue: 1,
+      due_today: 1,
+      due_within_3d: 2,
+      due_within_7d: 3,
+    });
+  });
+
+  it("成绩：只统计有分数的，平均分保留两位", () => {
+    const a = new LearnAdapter(mockHelper());
+    const s = a.summarizeHomework([
+      mk({ id: "1", graded: true, grade: 90 }),
+      mk({ id: "2", graded: true, grade: 85 }),
+      mk({ id: "3", grade: null }),
+    ] as never);
+    expect(s.graded).toBe(2);
+    expect(s.average_grade).toBe(87.5);
+  });
+
+  it("无成绩时 average_grade 为 null（不是 NaN）", () => {
+    const a = new LearnAdapter(mockHelper());
+    expect(a.summarizeHomework([mk({})] as never).average_grade).toBeNull();
+  });
+
+  it("urgent 只取 3 天内未交的，最多 5 条，按紧迫排序", () => {
+    const a = new LearnAdapter(mockHelper());
+    const items = [
+      mk({ id: "1", days_left: 3 }),
+      mk({ id: "2", days_left: -1 }),
+      mk({ id: "3", days_left: 1 }),
+      mk({ id: "4", days_left: 9 }),
+      mk({ id: "5", days_left: 2 }),
+      mk({ id: "6", days_left: 0 }),
+    ];
+    const s = a.summarizeHomework(items);
+    expect(s.urgent.length).toBeLessThanOrEqual(5);
+    expect(s.urgent.every((u) => u.days_left !== null && u.days_left <= 3)).toBe(true);
+    // 最紧迫的（-1）排第一
+    expect(s.urgent[0]?.days_left).toBe(-1);
+  });
+
+  it("空列表不崩", () => {
+    const a = new LearnAdapter(mockHelper());
+    const s = a.summarizeHomework([]);
+    expect(s).toMatchObject({ total: 0, unsubmitted: 0, average_grade: null });
+    expect(s.urgent).toEqual([]);
+  });
+});
