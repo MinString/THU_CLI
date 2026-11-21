@@ -133,58 +133,72 @@ export function registerAuthCommands(program: Command): void {
           });
         }
 
-        const hasPasskey = (await loadPasskeyFile()) !== null;
-        const method: LoginMethod | null = opts.qr
-          ? "qr"
-          : opts.passkey
-            ? "passkey"
-            : await promptLoginMethod(hasPasskey);
-        if (!method) return;
+        // 显式指定方式时不做外层重试（用户已表明意图）
+        const explicit = Boolean(opts.qr ?? opts.passkey);
+        let outerAttempts = 0;
 
-        if (method === "qr") {
-          const session = await loginLearnWithQrCode({ io: createTerminalSmrzIo() });
-          await maybeOfferPasskeyEnroll(session);
-          emitSuccess(
-            {
-              logged_in: true,
-              mode: "smrz_qr",
-              session_file: getSessionFilePath(),
-            },
-            { command: "auth.login", json: globalOpts.json },
-            () => "实名认证扫码登录成功，会话已保存。",
-          );
-          return;
+        for (;;) {
+          const hasPasskey = (await loadPasskeyFile()) !== null;
+          const method: LoginMethod | null = opts.qr
+            ? "qr"
+            : opts.passkey
+              ? "passkey"
+              : await promptLoginMethod(hasPasskey);
+          if (!method) return;
+
+          try {
+            if (method === "qr") {
+              const session = await loginLearnWithQrCode({ io: createTerminalSmrzIo() });
+              await maybeOfferPasskeyEnroll(session);
+              emitSuccess(
+                { logged_in: true, mode: "smrz_qr", session_file: getSessionFilePath() },
+                { command: "auth.login", json: globalOpts.json },
+                () => "实名认证扫码登录成功，会话已保存。",
+              );
+              return;
+            }
+
+            if (method === "passkey") {
+              const session = await loginLearnWithPasskey();
+              emitSuccess(
+                {
+                  logged_in: true,
+                  mode: "passkey",
+                  username: session.username ?? null,
+                  session_file: getSessionFilePath(),
+                },
+                { command: "auth.login", json: globalOpts.json },
+                (d) => `Passkey 登录成功 (${d.username ?? "unknown"})，会话已保存。`,
+              );
+              return;
+            }
+
+            const session = await loginWithRetry(opts);
+            await maybeOfferPasskeyEnroll(session);
+            emitSuccess(
+              {
+                logged_in: true,
+                mode: "credentials",
+                username: session.username ?? null,
+                session_file: getSessionFilePath(),
+              },
+              { command: "auth.login", json: globalOpts.json },
+              (d) =>
+                `登录成功 (${d.username ?? "unknown"})，会话已写入 ${d.session_file} (权限 0600)。`,
+            );
+            return;
+          } catch (err) {
+            // 扫码 / Passkey / 整轮失败：退回到「选择登录方式」重来
+            if (isUserCancel(err)) throw err;
+            const decision = decideRetry(err);
+            const retriable = decision.layer !== "abort";
+            outerAttempts += 1;
+            if (explicit || !retriable || outerAttempts > 2) throw err;
+            process.stderr.write(
+              `\n✗ ${decision.message}\n返回登录方式选择（剩余 ${String(3 - outerAttempts)} 次）\n`,
+            );
+          }
         }
-
-        if (method === "passkey") {
-          const session = await loginLearnWithPasskey();
-          emitSuccess(
-            {
-              logged_in: true,
-              mode: "passkey",
-              username: session.username ?? null,
-              session_file: getSessionFilePath(),
-            },
-            { command: "auth.login", json: globalOpts.json },
-            (d) => `Passkey 登录成功 (${d.username ?? "unknown"})，会话已保存。`,
-          );
-          return;
-        }
-
-        const session = await loginWithRetry(opts);
-
-        await maybeOfferPasskeyEnroll(session);
-        emitSuccess(
-          {
-            logged_in: true,
-            mode: "credentials",
-            username: session.username ?? null,
-            session_file: getSessionFilePath(),
-          },
-          { command: "auth.login", json: globalOpts.json },
-          (d) =>
-            `登录成功 (${d.username ?? "unknown"})，会话已写入 ${d.session_file} (权限 0600)。`,
-        );
       } catch (err) {
         emitError(err, globalOpts.json);
       }
