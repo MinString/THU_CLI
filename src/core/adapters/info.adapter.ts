@@ -1,5 +1,6 @@
 import { ThuError } from "../errors.js";
 import type { Learn2018Helper } from "thu-learn-lib";
+import { toWebVpnUrl } from "../auth/webvpn.js";
 
 /**
  * 教务（zhjw / info 门户）adapter。
@@ -24,6 +25,31 @@ export interface NormalizedScheduleItem {
   title: string;
   location: string;
   category: string;
+}
+
+/** 解析 jxmh_out.do 的 JSONP：m([{nq,kssj,jssj,nr,dd,fl},…]) */
+export function parseJxrlJsonp(text: string): NormalizedScheduleItem[] {
+  const trimmed = text.trim();
+  const start = trimmed.indexOf("[");
+  const end = trimmed.lastIndexOf("]");
+  if (start === -1 || end === -1 || end <= start) return [];
+  let rows: Record<string, unknown>[];
+  try {
+    rows = JSON.parse(trimmed.slice(start, end + 1)) as Record<string, unknown>[];
+  } catch {
+    return [];
+  }
+  const asText = (v: unknown): string => (typeof v === "string" ? v : "");
+  return rows
+    .filter((r) => typeof r.nq === "string")
+    .map((r) => ({
+      date: asText(r.nq),
+      start: asText(r.kssj),
+      end: asText(r.jssj),
+      title: asText(r.nr),
+      location: asText(r.dd),
+      category: asText(r.fl),
+    }));
 }
 
 export class InfoAdapter {
@@ -57,14 +83,48 @@ export class InfoAdapter {
     }
   }
 
-  // eslint-disable-next-line @typescript-eslint/require-await
+  /**
+   * 课表：优先直连教务，失败则用 WebVPN 反代（需先 `thu webvpn login`）。
+   * 数据源：jxmh_out.do?m=bks_jxrl_all（服务端已剔除放假周，无需自己推周次）。
+   */
   async schedule(): Promise<NormalizedScheduleItem[]> {
+    const directUrl =
+      `https://zhjw.cic.tsinghua.edu.cn/jxmh_out.do?m=bks_jxrl_all` +
+      `&p_start_date=${this.rangeStart()}&p_end_date=${this.rangeEnd()}&jsoncallback=m`;
+
+    const attempts = [{ label: "直连", url: directUrl }];
+    try {
+      attempts.push({ label: "WebVPN", url: toWebVpnUrl(directUrl) });
+    } catch {
+      // 未收录的 host，跳过 WebVPN 路径
+    }
+
+    const failures: string[] = [];
+    for (const attempt of attempts) {
+      try {
+        const resp = await this.helper.fetchWithSession(attempt.url);
+        const items = parseJxrlJsonp(await resp.text());
+        if (items.length > 0) return items;
+        failures.push(`${attempt.label}: 空数据`);
+      } catch (err) {
+        failures.push(`${attempt.label}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
     throw new ThuError({
       code: "UPSTREAM_CHANGED",
-      message: "教务课表尚未接入：learn 会话无法漫游到 zhjw（需 CAS service 换票或 WebVPN）。",
+      message: `教务课表获取失败（${failures.join("；")}）`,
       action: "REPORT_BUG",
-      hint: "计划在 Phase 3 接入。目前可用 `thu learn courses` 获取课程时间地点（数据等价）。",
+      hint: "校外请先 `thu webvpn login` 建立会话；也可用 `thu learn courses` 获取等价的课程时间地点。",
     });
+  }
+
+  /** 课表查询范围（整学期）。 */
+  private rangeStart(): string {
+    return "20260901";
+  }
+  private rangeEnd(): string {
+    return "20270301";
   }
 
   // eslint-disable-next-line @typescript-eslint/require-await
