@@ -3,6 +3,8 @@
 清华一站式 **Agent-First** CLI（`thu`）。把高频校园服务封装为确定性、低延迟、管道友好的命令行工具，
 供人类与 AI Agent 共用。设计规范见 [docs/DESIGN.md](docs/DESIGN.md)，Agent 速查见 [docs/AGENT.md](docs/AGENT.md)。
 
+根目录下`thu_cli.md`可以作为功能指导。
+
 ## 状态一览
 
 | 模块      | 命令                                                         | 状态                               |
