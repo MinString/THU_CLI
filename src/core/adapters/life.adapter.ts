@@ -521,3 +521,111 @@ interface SessionParams {
   fingerGenPrint?: string | undefined;
   fingerGenPrint3?: string | undefined;
 }
+
+// ---------- 电费充值明细 ----------
+
+const ELE_PAY_RECORD_URL = "https://m.myhome.tsinghua.edu.cn/weixin/ele/netweb_ele_pay_record.aspx";
+const ELE_PAY_PAGER = "netweb_ele_pay_recordCtrl1$pager1";
+
+export interface ElePayRecord {
+  /** 充值时间（页面原文）。 */
+  time: string;
+  /** 充值金额（元）；解析不到为 null。 */
+  amount_yuan: number | null;
+  /** 同步状态（页面原文，如「已同步」）。 */
+  status: string;
+  building: string;
+}
+
+/**
+ * 解析家园移动端「电费充值明细」页（GBK，ASP.NET Repeater）。
+ * 每条记录是 `Repeater1_ctlNN_{lblDateTime,lblmoney,lbltongbu,lbllouhao}` 四个 span；
+ * 没有记录时页面仍会渲染一行全空的模板，需要过滤掉。
+ */
+export function parseElePayRecordHtml(html: string): { items: ElePayRecord[]; hasNext: boolean } {
+  const field = (row: string, name: string): string => {
+    const m = new RegExp(`Repeater1_ctl${row}_${name}"[^>]*>([\\s\\S]*?)</span>`).exec(html);
+    return (m?.[1] ?? "")
+      .replace(/<[^>]+>/g, "")
+      .replace(/&nbsp;/g, " ")
+      .trim();
+  };
+  const rows = [
+    ...new Set([...html.matchAll(/Repeater1_ctl(\d+)_lblDateTime/g)].map((m) => m[1] ?? "")),
+  ];
+  const items: ElePayRecord[] = [];
+  for (const row of rows) {
+    const time = field(row, "lblDateTime");
+    const money = field(row, "lblmoney");
+    const status = field(row, "lbltongbu");
+    const building = field(row, "lbllouhao");
+    if (!time && !money && !status && !building) continue; // 空模板行
+    const n = Number.parseFloat(money.replace(/[^\d.-]/g, ""));
+    items.push({ time, amount_yuan: Number.isFinite(n) ? n : null, status, building });
+  }
+  // AspNetPager：可点的「下一页」是 <a href="javascript:__doPostBack(...)">，不可点时带 disabled
+  const next = /<a([^>]*)>\s*下一页\s*<\/a>/.exec(html);
+  const hasNext =
+    next !== null && !/disabled/i.test(next[1] ?? "") && (next[1] ?? "").includes("__doPostBack");
+  return { items, hasNext };
+}
+
+/** 读取 ASP.NET 回发需要的隐藏字段。 */
+export function aspNetHiddenFields(html: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const m of html.matchAll(/<input[^>]*type="hidden"[^>]*>/gi)) {
+    const tag = m[0];
+    const name = /name="([^"]+)"/.exec(tag)?.[1];
+    const value = /value="([^"]*)"/.exec(tag)?.[1] ?? "";
+    if (name)
+      out[name] = value
+        .replace(/&amp;/g, "&")
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'");
+  }
+  return out;
+}
+
+/** 电费充值明细（翻页，最多 maxPages 页）。 */
+async function fetchElePayRecordsUncached(
+  params: SessionParams & { maxPages?: number | undefined },
+): Promise<ElePayRecord[]> {
+  await ensureHomeSession(params);
+  let resp = await params.fetch(ELE_PAY_RECORD_URL);
+  let html = decodeGb(Buffer.from(await resp.arrayBuffer()));
+  if (!html.includes("netweb_ele_pay_recordCtrl1")) {
+    throw new ThuError({
+      code: "UPSTREAM_CHANGED",
+      message: "电费充值明细页结构与预期不符（可能未绑定房间或页面改版）。",
+      action: "REPORT_BUG",
+    });
+  }
+  const all: ElePayRecord[] = [];
+  const maxPages = params.maxPages ?? 5;
+  for (let page = 1; ; page++) {
+    const { items, hasNext } = parseElePayRecordHtml(html);
+    all.push(...items);
+    if (!hasNext || page >= maxPages) break;
+    const form = new URLSearchParams({
+      ...aspNetHiddenFields(html),
+      __EVENTTARGET: ELE_PAY_PAGER,
+      __EVENTARGUMENT: String(page + 1),
+    });
+    resp = await params.fetch(ELE_PAY_RECORD_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: form.toString(),
+    });
+    html = decodeGb(Buffer.from(await resp.arrayBuffer()));
+  }
+  return all;
+}
+
+/** fetchElePayRecords（带 life.elec_history 缓存）。 */
+export async function fetchElePayRecords(
+  params: SessionParams & { maxPages?: number | undefined },
+): Promise<ElePayRecord[]> {
+  return withCache("life.elec_history", { maxPages: params.maxPages }, TTL.FAST, () =>
+    fetchElePayRecordsUncached(params),
+  );
+}

@@ -97,6 +97,7 @@ thu auth logout               # 清除本地会话
 | `life washer buildings`                       | 62 栋楼列表（捷利接口）                                      | 不需要           |
 | `life washer status --find 紫荆6 --available` | 设备状态（空闲/工作中+剩余分钟）                             | 不需要           |
 | `life elec balance`                           | 剩余电量/楼栋/房间/更新时间，`low` 为低电量告警              | 需要（家园链）   |
+| `life elec history [--max-pages 5]`           | 电费充值明细（时间/金额/同步状态/楼号）+ 合计                | 需要（家园链）   |
 | `life card balance`                           | 余额/卡号/限额/有效期                                        | 需要（独立 CAS） |
 | `life card tx --days 7 --limit 20`            | 流水（最新在前，自动翻页拉全量）+ 汇总；summary 基于全部流水 | 需要             |
 
@@ -138,11 +139,11 @@ thu webvpn status|login|url   # WebVPN OAuth 会话管理
 ## MCP Server
 
 ```bash
-thu mcp serve                 # stdio 模式，17 个只读工具
+thu mcp serve                 # stdio 模式，18 个只读工具
 ```
 
 工具清单：`thu_brief`、`thu_auth_status`、`thu_learn_courses/homework/notices/files/discussions/questionnaires`、
-`thu_info_semester/schedule/grades/classroom`、`thu_life_card_balance/card_tx/elec_balance/washer`、`thu_net_status`。
+`thu_info_semester/schedule/grades/classroom`、`thu_life_card_balance/card_tx/elec_balance/elec_history/washer`、`thu_net_status`。
 参数说明见 [AGENT.md](../AGENT.md)。写操作不通过 MCP 暴露。
 
 打包成 MCP 配置片段：`./scripts/package.sh --mcp`（生成 `dist/thu-cli.mcp.json`，里面的路径是本机绝对路径）。
@@ -203,6 +204,8 @@ thu mcp serve                 # stdio 模式，17 个只读工具
 
 ## 宿舍电费（m.myhome.tsinghua.edu.cn，GBK）
 
+- 充值明细 `/weixin/ele/netweb_ele_pay_record.aspx`：Repeater 每行 `Repeater1_ctlNN_{lblDateTime,lblmoney,lbltongbu,lbllouhao}`；
+  无记录时仍渲染一行全空模板；翻页走 AspNetPager 回发（`__EVENTTARGET=netweb_ele_pay_recordCtrl1$pager1`，`__EVENTARGUMENT=页码`）
 - 余量页 `/weixin/weixin_student_electricity_search.aspx`：
   `…_lblele`=剩余度数、`_lbltime`、`_lbllouhao`、`_lblroom`
 

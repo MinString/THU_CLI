@@ -4,6 +4,7 @@ import {
   fetchJieliBuildings,
   fetchJieliDevices,
   fetchEleBalance,
+  fetchElePayRecords,
   fetchCardBalance,
   fetchCardTransactions,
 } from "../../core/adapters/life.adapter.js";
@@ -148,6 +149,60 @@ export function registerLifeCommands(program: Command): void {
             `${d.building} ${d.room}: 剩余 ${String(d.remainder)} 度` +
             (d.update_time ? `（更新于 ${d.update_time}）` : "") +
             (d.low ? `\n⚠️ 电量低于 ${String(d.low_threshold)} 度，请尽快充值。` : ""),
+        );
+      } catch (err) {
+        emitError(err, g.json);
+      }
+    });
+
+  elec
+    .command("history")
+    .description("电费充值明细（家园系统；最新在前）")
+    .option("--max-pages <n>", "最多翻几页（1-20，默认 5）", "5")
+    .action(async (opts: { maxPages?: string }, cmd) => {
+      const g = cmd.optsWithGlobals() as GlobalOpts;
+      try {
+        const maxPages = Number.parseInt(opts.maxPages ?? "5", 10);
+        if (!Number.isInteger(maxPages) || maxPages < 1 || maxPages > 20) {
+          throw new ThuError({
+            code: "INVALID_ARGS",
+            message: "--max-pages 必须是 1-20 的整数。",
+            action: "FIX_ARGS",
+          });
+        }
+        const { helper } = await withFetch();
+        const s = await (await import("../../core/auth/session-store.js")).loadSession();
+        if (!s)
+          throw new ThuError({
+            code: "AUTH_REQUIRED",
+            message: "未登录",
+            action: "ASK_USER_LOGIN",
+          });
+        const items = await fetchElePayRecords({
+          fetch: (u, i) => helper.fetchWithSession(u, i),
+          fingerPrint: s.fingerPrint,
+          fingerGenPrint: s.fingerGenPrint,
+          fingerGenPrint3: s.fingerGenPrint3,
+          maxPages,
+        });
+        const total = Number(items.reduce((a, b) => a + (b.amount_yuan ?? 0), 0).toFixed(2));
+        emitSuccess(
+          {
+            count: items.length,
+            total_yuan: total,
+            items: items.slice(0, g.limit ?? items.length),
+          },
+          { command: "life.elec.history", json: g.json, fields: g.fields },
+          (d) =>
+            d.count === 0
+              ? "没有电费充值记录。"
+              : [
+                  `共 ${String(d.count)} 笔，合计 ${String(d.total_yuan)} 元:`,
+                  ...d.items.map(
+                    (x) =>
+                      `  ${x.time}  ${x.amount_yuan === null ? "?" : String(x.amount_yuan)} 元  ${x.status}  ${x.building}`,
+                  ),
+                ].join("\n"),
         );
       } catch (err) {
         emitError(err, g.json);

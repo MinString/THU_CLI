@@ -334,6 +334,22 @@ export function createServer(): McpServer {
   );
 
   server.registerTool(
+    "thu_life_elec_history",
+    {
+      title: "电费充值明细",
+      description: "宿舍电费充值记录（时间、金额、同步状态、楼号）与合计金额。",
+      inputSchema: {},
+    },
+    async () => {
+      try {
+        return jsonResult(await life.elecHistory());
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
     "thu_life_washer",
     {
       title: "洗衣机状态",

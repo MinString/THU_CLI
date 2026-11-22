@@ -67,6 +67,7 @@ thu info classroom --building 三教 --date today --period 3   # 今天第 3 节
 thu life card balance
 thu life card tx --days 7 --limit 20        # summary 基于全部流水，limit 只截 items
 thu life elec balance                       # 含 low（低电量告警）
+thu life elec history                       # 电费充值明细 + 合计
 thu life washer status --find 紫荆6 --available   # 免登录
 
 # 校园网（写操作带护栏）
@@ -87,7 +88,7 @@ thu config set washer_find 紫荆6
 thu mcp serve     # stdio
 ```
 
-17 个只读工具，与 CLI 共享同一套 adapter：
+18 个只读工具，与 CLI 共享同一套 adapter：
 
 | 工具                                                                                           | 参数                                                  |
 | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
@@ -101,6 +102,7 @@ thu mcp serve     # stdio
 | `thu_life_card_balance`                                                                        | —                                                     |
 | `thu_life_card_tx`                                                                             | `days?`、`limit?`                                     |
 | `thu_life_elec_balance`                                                                        | —                                                     |
+| `thu_life_elec_history`                                                                        | —                                                     |
 | `thu_life_washer`                                                                              | `find?`、`available?`                                 |
 | `thu_net_status`                                                                               | —                                                     |
 
@@ -108,9 +110,8 @@ thu mcp serve     # stdio
 
 ## 6. 尚未提供（不要依赖）
 
-| 功能                | 状态                                        |
-| ------------------- | ------------------------------------------- |
-| `life elec history` | 购电记录页在家园系统的移动端地址尚未探明    |
-| `life library`      | 未接入                                      |
-| WebVPN 自动路由     | 未实现（`thu webvpn login` 可手动建立会话） |
-| 校园卡写操作        | 挂失 / 充值 / 改限额均不提供                |
+| 功能            | 状态                                        |
+| --------------- | ------------------------------------------- |
+| `life library`  | 未接入                                      |
+| WebVPN 自动路由 | 未实现（`thu webvpn login` 可手动建立会话） |
+| 校园卡写操作    | 挂失 / 充值 / 改限额均不提供                |

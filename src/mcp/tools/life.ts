@@ -4,6 +4,7 @@ import {
   fetchCardBalance,
   fetchCardTransactions,
   fetchEleBalance,
+  fetchElePayRecords,
   fetchJieliBuildings,
   fetchJieliDevices,
 } from "../../core/adapters/life.adapter.js";
@@ -41,6 +42,15 @@ export class LifeTools {
     const raw = await fetchEleBalance(await sessionFetch());
     const threshold = Number(getConfigValue("elec_low_threshold") ?? "20");
     return { ...raw, low: raw.remainder < threshold, low_threshold: threshold };
+  }
+
+  async elecHistory() {
+    const items = await fetchElePayRecords(await sessionFetch());
+    return {
+      count: items.length,
+      total_yuan: Number(items.reduce((a, b) => a + (b.amount_yuan ?? 0), 0).toFixed(2)),
+      items,
+    };
   }
 
   async washer(opts: { find?: string | undefined; available?: boolean | undefined }) {
