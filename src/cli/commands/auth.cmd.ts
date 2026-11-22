@@ -240,7 +240,7 @@ export function registerAuthCommands(program: Command): void {
           emitSuccess(
             {
               authenticated: true,
-              username: session.username ?? null,
+              username: session.username ? maskUser(session.username) : null,
               updated_at: session.updatedAt,
               learn: "unchecked",
             },
@@ -250,24 +250,31 @@ export function registerAuthCommands(program: Command): void {
           return;
         }
 
-        let learnStatus: "valid" | "expired" = "valid";
+        // 区分「会话过期」与「网络不通」——后者不该引导用户去重新登录
+        let learnStatus: "valid" | "expired" | "unreachable" = "valid";
         try {
           const { helper } = await createLearnHelperFromSession();
           await helper.getSemesterIdList();
           await persistLearnJar(session, helper);
-        } catch {
-          learnStatus = "expired";
+        } catch (probeErr) {
+          learnStatus = isNetworkError(probeErr) ? "unreachable" : "expired";
         }
 
         emitSuccess(
           {
             authenticated: learnStatus === "valid",
-            username: session.username ?? null,
+            username: session.username ? maskUser(session.username) : null,
             updated_at: session.updatedAt,
             learn: learnStatus,
           },
           { command: "auth.status", json: globalOpts.json },
-          (d) => `会话状态: learn=${d.learn} (用户: ${d.username ?? "unknown"})`,
+          (d) =>
+            `会话状态: learn=${d.learn} (用户: ${d.username ?? "unknown"})` +
+            (d.learn === "expired"
+              ? "\n会话已过期，请运行 `thu auth login --passkey`（或 `thu auth login`）。"
+              : d.learn === "unreachable"
+                ? "\n无法连接网络学堂（网络问题，非会话过期）。"
+                : ""),
         );
       } catch (err) {
         emitError(err, globalOpts.json);
@@ -502,6 +509,25 @@ async function loginWithRetry(opts: AuthLoginOptions): Promise<{
 }
 
 /** 登录成功后若无本机 Passkey，询问是否开启（失败不阻塞登录）。 */
+/** 判断是否为网络层错误（DNS/连接/超时），而非认证失败。 */
+function isNetworkError(err: unknown): boolean {
+  const parts: string[] = [];
+  let cur: unknown = err;
+  for (let depth = 0; depth < 3 && cur !== undefined && cur !== null; depth++) {
+    if (cur instanceof Error) {
+      const code = (cur as { code?: unknown }).code;
+      parts.push(cur.name, cur.message, typeof code === "string" ? code : "");
+      cur = (cur as { cause?: unknown }).cause;
+    } else {
+      parts.push(typeof cur === "string" ? cur : "");
+      break;
+    }
+  }
+  return /ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|UND_ERR|fetch failed|socket hang up/i.test(
+    parts.join(" "),
+  );
+}
+
 /** 学号脱敏（本地输出也可能被截图/粘贴到聊天）。 */
 function maskUser(u: string | null | undefined): string {
   if (!u) return "unknown";

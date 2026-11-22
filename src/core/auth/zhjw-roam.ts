@@ -378,15 +378,17 @@ export function summarizeGrades(items: PortalGradeItem[]): {
 
 // ---------- 空教室 ----------
 
-export interface ClassroomState {
+/** 某教室一周的占用网格。slots[weekday-1][period-1] = true 表示空闲。 */
+export interface ClassroomWeek {
   classroom: string;
-  /** 周一=1 … 周日=7。 */
-  weekday: number;
-  /** 第几节（按学校 5 节制序号）。 */
-  period: number;
-  /** true=空闲（无课），false=有课。 */
-  free: boolean;
+  /** 容量（人），解析不到为 null。 */
+  capacity: number | null;
+  /** 7 天 × 6 节；true=空闲，false=有课。 */
+  slots: boolean[][];
 }
+
+/** 页面口径：每天 6 节（与 portal 课表一致）。 */
+export const CLASSROOM_PERIODS = 6;
 
 /** GBK percent 编码（thu-info-app 的 arbitraryEncode 等价）。 */
 export function encodeGb2312(text: string): string {
@@ -404,7 +406,7 @@ export async function fetchClassroomState(params: {
   fingerGenPrint3?: string | undefined;
   building: string;
   week: number;
-}): Promise<ClassroomState[]> {
+}): Promise<ClassroomWeek[]> {
   const roam = await roamWithCheckSingle({
     fetch: params.fetch,
     fingerPrint: params.fingerPrint,
@@ -424,33 +426,75 @@ export async function fetchClassroomState(params: {
 }
 
 /**
- * 解析空教室页：每个 <td title="教室名 周X第N节,有课"> 有课；<td title="空闲"> 空闲。
- * 教室名从行内第一个含「楼名+房间号」的 td 文本取。
+ * 解析空教室页（pk.classroomctrl.do?m=qyClassroomState）。
+ *
+ * 每行：第 1 个 td 是「房间号 : 容量(人)」，其后 42 个 td 按「周一第1节 … 周日第6节」排列：
+ * `<td title="空闲">` 为空闲；`<td class="onteaching" title="六教6A001 周一第2节,有课">` 为有课。
+ * 以**列序**定位（空闲格的 title 不含节次），并用有课格 title 里的「周X第N节」交叉校验列序。
  */
-export function parseClassroomHtml(html: string): ClassroomState[] {
-  const out: ClassroomState[] = [];
-  const trs = [...html.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)];
+export function parseClassroomHtml(html: string): ClassroomWeek[] {
   const WD = ["一", "二", "三", "四", "五", "六", "日"];
-  for (const tr of trs) {
+  const total = 7 * CLASSROOM_PERIODS;
+  const out: ClassroomWeek[] = [];
+  for (const tr of html.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)) {
     const tds = [...(tr[1] ?? "").matchAll(/<td([^>]*)>([\s\S]*?)<\/td>/gi)];
-    if (tds.length < 10) continue;
-    // 第一个 td 是教室名（含房间号），形如 "6A001 : 40(人)"
-    const first = tds[0];
-    const nameText = (first?.[2] ?? "").replace(/<[^>]+>/g, "").trim();
-    const nameMatch = /([A-Za-z0-9一-龥]+\d{3,4})\s*:/.exec(nameText);
+    if (tds.length < total + 1) continue;
+    const nameText = (tds[0]?.[2] ?? "")
+      .replace(/<[^>]+>/g, "")
+      .replace(/&nbsp;/g, " ")
+      .trim();
+    const nameMatch = /([A-Za-z0-9\u4e00-\u9fa5]*\d{3,4}[A-Za-z]?)\s*:\s*(\d+)?/.exec(nameText);
     if (!nameMatch) continue;
-    const classroom = nameMatch[1] ?? "";
-    for (const td of tds.slice(1)) {
+    const cells = tds.slice(1, total + 1);
+    const slots: boolean[][] = Array.from({ length: 7 }, () =>
+      Array<boolean>(CLASSROOM_PERIODS).fill(true),
+    );
+    let busyTitleSample = "";
+    cells.forEach((td, idx) => {
       const attrs = td[1] ?? "";
       const title = /title="([^"]*)"/.exec(attrs)?.[1] ?? "";
-      if (title === "空闲") continue; // title 无节次信息，跳过空闲格
+      const busy = attrs.includes("onteaching") || title.includes("有课");
+      const day = Math.floor(idx / CLASSROOM_PERIODS);
+      const period = idx % CLASSROOM_PERIODS;
       const m = /周([一二三四五六日])第(\d+)节/.exec(title);
-      if (!m) continue;
-      const weekday = WD.indexOf(m[1] ?? "") + 1;
-      out.push({ classroom, weekday, period: Number(m[2]), free: false });
-    }
+      if (m && (WD.indexOf(m[1] ?? "") !== day || Number(m[2]) !== period + 1)) {
+        throw new ThuError({
+          code: "UPSTREAM_CHANGED",
+          message: `空教室页列序与预期不符（第 ${String(idx)} 格标注为「${m[0]}」）。`,
+          action: "REPORT_BUG",
+          hint: "教务空教室页面结构可能已改版。",
+        });
+      }
+      if (busy) {
+        const row = slots[day];
+        if (row) row[period] = false;
+        busyTitleSample ||= title;
+      }
+    });
+    // 教室全名：优先取有课格 title 里的「楼名+房间」，否则用房间号
+    const room = nameMatch[1] ?? "";
+    const full = /^(\S+?)\s+周/.exec(busyTitleSample)?.[1];
+    out.push({
+      classroom: full ?? room,
+      capacity: nameMatch[2] ? Number(nameMatch[2]) : null,
+      slots,
+    });
   }
   return out;
+}
+
+/** 某天某节空闲的教室。weekday 1-7，period 1-6。 */
+export function freeRoomsAt(
+  rooms: ClassroomWeek[],
+  weekday: number,
+  period: number,
+): ClassroomWeek[] {
+  return rooms.filter((r) => r.slots[weekday - 1]?.[period - 1] === true);
+}
+
+/** 某教室某天空闲的节次列表。 */
+export function freePeriodsOn(room: ClassroomWeek, weekday: number): number[] {
+  return (room.slots[weekday - 1] ?? []).flatMap((free, i) => (free ? [i + 1] : []));
 }
 
 /** GBK 解码（zhjw 页面是 gb2312/gbk）。 */

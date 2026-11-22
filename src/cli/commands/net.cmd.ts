@@ -2,6 +2,7 @@ import type { Command } from "commander";
 import { NetAdapter } from "../../core/adapters/net.adapter.js";
 import { srunLoginLogout, detectCampusIp } from "../../core/auth/srun.js";
 import { ThuError } from "../../core/errors.js";
+import { getConfigValue } from "../../core/config.js";
 import { emitError, emitSuccess } from "../output.js";
 import { promptSecret, promptText } from "../prompt.js";
 
@@ -42,7 +43,7 @@ export function registerNetCommands(program: Command): void {
     .description("校园网认证上线（srun 协议；写操作，需 --confirm）")
     .option("--confirm", "确认执行（写操作必须携带）")
     .option("--dry-run", "仅探测 IP 与参数构造，不实际认证")
-    .option("-u, --username <name>", "校园网账号（如 2026012539；学号一般即账号）")
+    .option("-u, --username <name>", "校园网账号（通常即学号）")
     .action(async (opts: { confirm?: boolean; dryRun?: boolean; username?: string }, cmd) => {
       const g = cmd.optsWithGlobals() as { json?: boolean };
       try {
@@ -75,7 +76,10 @@ export function registerNetCommands(program: Command): void {
           });
         }
 
-        const username = opts.username ?? (await promptText("校园网账号（通常是学号）: "));
+        const username =
+          opts.username ??
+          getConfigValue("net_username") ??
+          (await promptText("校园网账号（通常是学号）: "));
         const password = await promptSecret("校园网密码: ");
 
         const result = await srunLoginLogout({ username, password, ip });
@@ -112,7 +116,8 @@ export function registerNetCommands(program: Command): void {
             action: "ASK_USER_LOGIN",
           });
         }
-        const username = opts.username ?? (await promptText("校园网账号: "));
+        const username =
+          opts.username ?? getConfigValue("net_username") ?? (await promptText("校园网账号: "));
         const password = await promptSecret("校园网密码: ");
         const result = await srunLoginLogout({ username, password, logout: true });
         emitSuccess(

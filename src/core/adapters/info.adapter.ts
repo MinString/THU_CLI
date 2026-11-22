@@ -3,6 +3,7 @@ import type { Learn2018Helper } from "thu-learn-lib";
 import { loadSession } from "../auth/session-store.js";
 import { fetchScheduleViaWebVpn } from "../auth/webvpn.js";
 import { fetchPortalSchedule, fetchPortalGrades } from "../auth/zhjw-roam.js";
+import { weeksInclude } from "./schedule-parse.js";
 
 /**
  * 教务（zhjw / info 门户）adapter。
@@ -21,12 +22,70 @@ import { fetchPortalSchedule, fetchPortalGrades } from "../auth/zhjw-roam.js";
  */
 
 export interface NormalizedScheduleItem {
+  /** 具体日期 YYYY-MM-DD；portal 周模板数据为 ""（用 --date 展开后填充）。 */
   date: string;
   start: string;
   end: string;
   title: string;
   location: string;
   category: string;
+  /** 星期（1=周一…7=周日），portal 数据提供。 */
+  weekday?: number;
+  /** 节次（1-6），portal 数据提供。 */
+  period?: number;
+  /** 周次描述（如「1-7周」「全周」），portal 数据提供。 */
+  weeks?: string;
+  teacher?: string;
+  nature?: string;
+}
+
+/**
+ * 清华 6 节制作息（与 zhjw portal 课表格子一致；用 bks_jxrl_all 真实时间核对过
+ * 第 2/3/4/6 节：09:50 / 13:30 / 15:20 / 19:20）。
+ */
+export const PERIOD_TIMES: Record<number, { start: string; end: string }> = {
+  1: { start: "08:00", end: "09:35" },
+  2: { start: "09:50", end: "12:15" },
+  3: { start: "13:30", end: "15:05" },
+  4: { start: "15:20", end: "16:55" },
+  5: { start: "17:05", end: "18:40" },
+  6: { start: "19:20", end: "21:45" },
+};
+
+function ymd(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${String(d.getFullYear())}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/**
+ * 按 --date / --week 过滤课表（纯函数）。
+ * - 有具体日期的条目（jxrl）：按日期 / 日期所在教学周过滤
+ * - 周模板条目（portal）：按星期 + 周次描述展开到目标日期
+ */
+export function filterSchedule(
+  items: NormalizedScheduleItem[],
+  filter: { date?: Date | undefined; week?: number | undefined },
+  semester: { start: string; end: string },
+  weekOf: (start: string, end: string, d: Date) => number | null,
+): NormalizedScheduleItem[] {
+  const { date, week } = filter;
+  if (!date && week === undefined) return items;
+  return items.flatMap((it) => {
+    if (it.date) {
+      const d = new Date(`${it.date}T12:00:00`);
+      if (date && it.date !== ymd(date)) return [];
+      if (week !== undefined && weekOf(semester.start, semester.end, d) !== week) return [];
+      return [it];
+    }
+    if (it.weekday === undefined) return [it];
+    if (date) {
+      const wd = ((date.getDay() + 6) % 7) + 1;
+      const w = weekOf(semester.start, semester.end, date);
+      if (w === null || it.weekday !== wd || !weeksInclude(it.weeks ?? "", w)) return [];
+      return [{ ...it, date: ymd(date) }];
+    }
+    return week !== undefined && weeksInclude(it.weeks ?? "", week) ? [it] : [];
+  });
 }
 
 /** 解析 jxmh_out.do 的 JSONP：m([{nq,kssj,jssj,nr,dd,fl},…]) */
@@ -118,12 +177,17 @@ export class InfoAdapter {
       // 归一化：格子 → 条目（course_name/period→时间占位）
       const items = cells.flatMap((c) =>
         c.entries.map((e) => ({
-          date: "", // portal 页面无具体日期，只有周次
-          start: `${String(c.period).padStart(2, "0")}:00`,
-          end: "",
+          date: "", // portal 页面是周模板，无具体日期（--date 时展开）
+          start: PERIOD_TIMES[c.period]?.start ?? "",
+          end: PERIOD_TIMES[c.period]?.end ?? "",
           title: e.course_name,
           location: e.location,
-          category: `${e.weeks}｜${e.teacher}｜${e.nature}`,
+          category: "上课",
+          weekday: c.weekday,
+          period: c.period,
+          weeks: e.weeks,
+          teacher: e.teacher,
+          nature: e.nature,
         })),
       );
       if (items.length > 0) return items;

@@ -108,14 +108,26 @@ describe("coursesOnWeekday（今天有什么课）", () => {
 });
 
 describe("teachingWeekOf（教学周推算）", () => {
-  it("学期首周周一 → 第 1 周", () => {
-    // 2026-09-12 是周六；对齐到该周周一 = 09-07
-    expect(teachingWeekOf("2026-09-12", "2027-02-14", new Date("2026-09-07T10:00:00"))).toBe(1);
-    expect(teachingWeekOf("2026-09-12", "2027-02-14", new Date("2026-09-13T10:00:00"))).toBe(1);
+  // 以下日期全部来自 bks_jxrl_all 真实排课（2026-2027-1，起始日 09-12 周六）
+  it("第 1 周周一是 09-14（起始日周六顺延）", () => {
+    expect(teachingWeekOf("2026-09-12", "2027-02-14", new Date("2026-09-14T08:00:00"))).toBe(1);
+    expect(teachingWeekOf("2026-09-12", "2027-02-14", new Date("2026-09-20T23:00:00"))).toBe(1);
+    expect(teachingWeekOf("2026-09-12", "2027-02-14", new Date("2026-09-21T08:00:00"))).toBe(2);
   });
 
-  it("第 11 周（2026-11-21）", () => {
-    expect(teachingWeekOf("2026-09-12", "2027-02-14", new Date("2026-11-21T10:00:00"))).toBe(11);
+  it("真实排课回归：形势与政策「8周」= 11-05，行健书院「5-12周」首节 = 10-12", () => {
+    expect(teachingWeekOf("2026-09-12", "2027-02-14", new Date("2026-11-05T19:20:00"))).toBe(8);
+    expect(teachingWeekOf("2026-09-12", "2027-02-14", new Date("2026-10-12T19:20:00"))).toBe(5);
+    expect(teachingWeekOf("2026-09-12", "2027-02-14", new Date("2026-10-29T19:20:00"))).toBe(7);
+  });
+
+  it("起始日到第 1 周周一之间（09-12/13 周末）尚未开课 → null", () => {
+    expect(teachingWeekOf("2026-09-12", "2027-02-14", new Date("2026-09-13T10:00:00"))).toBeNull();
+  });
+
+  it("起始日为工作日 → 回退到本周一", () => {
+    // 2027-02-24 是周三
+    expect(teachingWeekOf("2027-02-24", "2027-06-30", new Date("2027-02-22T10:00:00"))).toBe(1);
   });
 
   it("学期开始前/结束后 → null", () => {
@@ -134,7 +146,7 @@ describe("termPhaseOf（学期阶段）", () => {
 
   it("前 16 周 → teaching", () => {
     expect(termPhaseOf(start, end, new Date("2026-11-21"))).toBe("teaching");
-    expect(termPhaseOf(start, end, new Date("2026-12-27"))).toBe("teaching"); // 第16周
+    expect(termPhaseOf(start, end, new Date("2026-12-27"))).toBe("teaching"); // 第15周（09-14 起算）
   });
 
   it("第 17 周起 → exam（考试周，不排课）", () => {
@@ -148,6 +160,7 @@ describe("termPhaseOf（学期阶段）", () => {
   });
 
   it("自定义教学周长度", () => {
-    expect(termPhaseOf(start, end, new Date("2026-12-27"), 15)).toBe("exam");
+    expect(termPhaseOf(start, end, new Date("2026-12-27"), 14)).toBe("exam"); // 第15周 > 14
+    expect(termPhaseOf(start, end, new Date("2027-01-03"), 16)).toBe("teaching"); // 第16周最后一天;
   });
 });
