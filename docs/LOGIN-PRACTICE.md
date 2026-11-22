@@ -4,7 +4,7 @@
 
 ```bash
 cd ~/THU/THU_CLI
-npm run dev -- auth login
+thu auth login        # 或在仓库内 ./bin/thu auth login
 ```
 
 ```

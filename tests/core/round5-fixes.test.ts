@@ -233,3 +233,26 @@ describe("config（XDG + 旧位置迁移）", () => {
     expect(fs.existsSync(legacy)).toBe(false);
   });
 });
+
+// ---------- net login 护栏 ----------
+describe("net login 护栏", () => {
+  it("没有 --confirm 时在发出任何网络请求之前就拒绝（exit 5）", async () => {
+    const { execFileSync } = await import("node:child_process");
+    let code = 0;
+    try {
+      execFileSync(
+        process.execPath,
+        ["node_modules/tsx/dist/cli.mjs", "src/cli/index.ts", "net", "login", "--json"],
+        {
+          stdio: "pipe",
+          env: { ...process.env, HTTPS_PROXY: "http://127.0.0.1:9" }, // 如果真发了请求，就会因代理不可达而失败成别的错误码
+        },
+      );
+    } catch (e) {
+      code = (e as { status?: number }).status ?? -1;
+      const out = String((e as { stdout?: Buffer }).stdout ?? "");
+      expect(out).toContain("CONFIRMATION_REQUIRED");
+    }
+    expect(code).toBe(5);
+  }, 30_000);
+});

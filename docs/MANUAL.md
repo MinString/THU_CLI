@@ -10,6 +10,7 @@
 | `--json`            | 强制 JSON 输出（非 TTY 默认开启） |
 | `--fields id,title` | 字段白名单（压缩 Agent 上下文）   |
 | `--limit 20`        | 列表条数上限                      |
+| `--debug`           | stderr 输出调试日志（已脱敏）     |
 
 ## 会话与登录
 
@@ -39,10 +40,12 @@ thu auth passkey delete       # 删除本机文件（学校侧凭据需到 id �
 > 「刷新」语义：Passkey 不需要刷新——重新登录**不需要**重新注册。
 > 换新密钥 = `delete` → 登录 → 重新开启。
 
-### `thu auth status` / `thu auth logout`
+### `thu auth status` / `refresh` / `logout`
 
 ```bash
-thu auth status               # {authenticated, learn: valid|expired|missing}
+thu auth status               # learn: valid | expired | unreachable(网络问题) | missing
+thu auth status --local-only  # 只看本地文件，不联网
+thu auth refresh              # 用信任设备通道静默续期教务漫游
 thu auth logout               # 清除本地会话
 ```
 
@@ -61,29 +64,54 @@ thu auth logout               # 清除本地会话
 
 ## 教务（info，需会话）
 
-| 命令                                               | 说明                                          |
-| -------------------------------------------------- | --------------------------------------------- |
-| `info semester`                                    | 当前学期 id 与起止                            |
-| `info schedule`                                    | 课表（zhjw 漫游；三路径：直连→portal→WebVPN） |
-| `info grades [--semester 2026-2027-1] [--summary]` | 成绩单 + GPA（学分加权）                      |
-| `info classroom --building 六教 [--week 11]`       | 空教室（每教室空闲/有课节数）                 |
+| 命令                                                             | 说明                                                  |
+| ---------------------------------------------------------------- | ----------------------------------------------------- |
+| `info semester`                                                  | 当前学期 id 与起止                                    |
+| `info schedule [--date today\|tomorrow\|YYYY-MM-DD \| --week N]` | 课表；不带参数为整学期周模板，`--date` 展开到具体日期 |
+| `info grades [--semester 2026-夏] [--summary]`                   | 成绩单 + 学分加权 GPA                                 |
+| `info classroom --building 六教 [--week N]`                      | 一周内每间教室的空闲/有课节数                         |
+| `info classroom --building 三教 --date today [--period 3]`       | 当天各教室空闲节次；加 `--period` 只列该节空闲的      |
+
+节次时间（6 节制）：1 08:00 · 2 09:50 · 3 13:30 · 4 15:20 · 5 17:05 · 6 19:20。
+教学周：学期起始日为周末时，第 1 周从下一个周一算起（2026-2027-1 学期第 1 周周一为 09-14）。
 
 ## 校园生活（life）
 
-| 命令                                          | 说明                             | 登录             |
-| --------------------------------------------- | -------------------------------- | ---------------- |
-| `life washer buildings`                       | 62 栋楼列表（捷利接口）          | 不需要           |
-| `life washer status --find 紫荆6 --available` | 设备状态（空闲/工作中+剩余分钟） | 不需要           |
-| `life elec balance`                           | 剩余电量/楼栋/房间/更新时间      | 需要（家园链）   |
-| `life card balance`                           | 余额/卡号/限额/有效期            | 需要（独立 CAS） |
-| `life card tx --days 7 --limit 20`            | 流水 + 汇总（消费/充值）         | 需要             |
+| 命令                                          | 说明                                                         | 登录             |
+| --------------------------------------------- | ------------------------------------------------------------ | ---------------- |
+| `life washer buildings`                       | 62 栋楼列表（捷利接口）                                      | 不需要           |
+| `life washer status --find 紫荆6 --available` | 设备状态（空闲/工作中+剩余分钟）                             | 不需要           |
+| `life elec balance`                           | 剩余电量/楼栋/房间/更新时间，`low` 为低电量告警              | 需要（家园链）   |
+| `life card balance`                           | 余额/卡号/限额/有效期                                        | 需要（独立 CAS） |
+| `life card tx --days 7 --limit 20`            | 流水（最新在前，自动翻页拉全量）+ 汇总；summary 基于全部流水 | 需要             |
 
 ## 校园网（net）
 
 ```bash
 thu net status                # 在线状态/IP/流量（免登录）
-thu net login / logout        # Phase 3 未实现
+thu net login --dry-run       # 只探测 IP，不认证
+thu net login --confirm [-u 账号]    # srun 认证上线，在 TTY 里输入校园网密码
+thu net logout --confirm [-u 账号]   # 下线
 ```
+
+不带 `--confirm` 时直接返回 exit 5，且不会发出任何网络请求。密码不保存。
+
+## 本地配置（config）
+
+文件 `~/.config/thu-cli/config.json`，不存任何密码（旧版本放在 `~/.local/state/thu-cli/` 的配置会自动迁移过来）。
+
+```bash
+thu config get [key]
+thu config set <key> <value>
+thu config unset <key>
+```
+
+| key                  | 作用                                            |
+| -------------------- | ----------------------------------------------- |
+| `washer_find`        | `life washer status` 不带 `--find` 时使用的楼名 |
+| `classroom_building` | `info classroom` 不带 `--building` 时使用的楼名 |
+| `net_username`       | `net login/logout` 默认使用的账号               |
+| `elec_low_threshold` | 低电量告警阈值（度，默认 20）                   |
 
 ## 一站式
 
@@ -95,10 +123,14 @@ thu webvpn status|login|url   # WebVPN OAuth 会话管理
 ## MCP Server
 
 ```bash
-thu mcp serve                 # stdio 模式，11 个只读工具
+thu mcp serve                 # stdio 模式，17 个只读工具
 ```
 
-工具清单：`thu_brief`、`thu_auth_status`、`thu_learn_courses/homework/notices/files/discussions/questionnaires`、`thu_info_schedule/semester`、`thu_net_status`。
+工具清单：`thu_brief`、`thu_auth_status`、`thu_learn_courses/homework/notices/files/discussions/questionnaires`、
+`thu_info_semester/schedule/grades/classroom`、`thu_life_card_balance/card_tx/elec_balance/washer`、`thu_net_status`。
+参数说明见 [AGENT.md](../AGENT.md)。写操作不通过 MCP 暴露。
+
+打包成 MCP 配置片段：`./scripts/package.sh --mcp`（生成 `dist/thu-cli.mcp.json`，里面的路径是本机绝对路径）。
 
 ---
 
@@ -137,12 +169,12 @@ thu mcp serve                 # stdio 模式，11 个只读工具
 
 ## 教务（zhjw.cic.tsinghua.edu.cn，GBK 编码）
 
-| 接口                                                                     | 说明                                                                                                     |
-| ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| `portal3rd.do?m=bks_yjkbSearch`                                          | 课表页；数据在内联 JS `getElementById('a节_星期')` + strHTML1 四字段（教师/性质/周次/教室）+ span 课程名 |
-| `jxmh_out.do?m=bks_jxrl_all&p_start_date=&p_end_date=&jsoncallback=m`    | 课表 JSON（**网页会话报超时**，需 App 入口；页面 HTML 才稳）                                             |
-| `cj.cjCjbAll.do?m=bks_cjdcx&cjdlx=zw&flag=di1`                           | 成绩单（表头定位列：课程名/学分/等级/绩点/学期）                                                         |
-| `pk.classroomctrl.do?m=qyClassroomState&classroom=<GBK%XX>&weeknumber=N` | 空教室（td title「教室名 周X第N节,有课」/「空闲」）                                                      |
+| 接口                                                                     | 说明                                                                                                                                                         |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `portal3rd.do?m=bks_yjkbSearch`                                          | 课表页；数据在内联 JS `getElementById('a节_星期')` + strHTML1 四字段（教师/性质/周次/教室）+ span 课程名                                                     |
+| `jxmh_out.do?m=bks_jxrl_all&p_start_date=&p_end_date=&jsoncallback=m`    | 课表 JSON（**网页会话报超时**，需 App 入口；页面 HTML 才稳）                                                                                                 |
+| `cj.cjCjbAll.do?m=bks_cjdcx&cjdlx=zw&flag=di1`                           | 成绩单（表头定位列：课程名/学分/等级/绩点/学期）                                                                                                             |
+| `pk.classroomctrl.do?m=qyClassroomState&classroom=<GBK%XX>&weeknumber=N` | 空教室：每行首格「房间 : 容量(人)」，后面 42 格按周一第1节…周日第6节排列；空闲格 `title="空闲"`，有课格 `class=onteaching` 且 title 写明节次（用来校验列序） |
 
 ## 校园卡（card.tsinghua.edu.cn）
 
@@ -151,7 +183,8 @@ thu mcp serve                 # stdio 模式，11 个只读工具
 - 响应 `{data:"<AES-128-ECB 密文>"}`：密钥 = 响应前 16 字符，PKCS7；明文 JSON
 - 字段：`baseAccount.balance`（分）、`cardInfos[0].cardno/maxconsamt(单笔)/maxconstolamt(日)`；
   流水 `rows[]`：`txamt/balance`（分）、`mername`、`txname`（含「充值/圈存」=入账）
-- pageSize 上限 100
+- pageSize 上限 100；**pageNumber 从 0 起算**（传 1 拿到的是第二页），需要翻页并按 `id` 去重
+- 起止日期按本地时区计算（用 UTC 的话北京凌晨会漏掉当天）
 
 ## 宿舍电费（m.myhome.tsinghua.edu.cn，GBK）
 
@@ -178,18 +211,18 @@ thu mcp serve                 # stdio 模式，11 个只读工具
   AES-256-GCM 加密，主密钥存系统 keyring（Linux secret-tool / macOS security），
   keyring 不可用时 scrypt 口令派生——**绝不回落明文**
 - 日志对 Cookie/Authorization/token/学号自动脱敏（core logger）
-- 测试数据一律假学号/假 IP；git 历史含早期提交的真实学号（私有仓库；
-  如需公开请先用 git-filter-repo 清理 #11/#9/#6 等提交）
+- 测试数据一律使用假学号/假 IP；git 历史已用 git-filter-repo 清理过真实学号和 IP
+- CLI 与 MCP 输出中的学号一律脱敏（`2026***39`）
 
 # 退出码
 
-| code | 含义                                       |
-| ---- | ------------------------------------------ |
-| 0    | 成功                                       |
-| 1    | 内部错误 INTERNAL_ERROR                    |
-| 2    | 参数/认证错误 INVALID_ARGS / AUTH_REQUIRED |
-| 3    | AUTH_EXPIRED                               |
-| 4    | NETWORK_OFF_CAMPUS                         |
-| 5    | CONFIRMATION_REQUIRED                      |
-| 6    | RATE_LIMITED / UPSTREAM_TIMEOUT            |
-| 7    | UPSTREAM_CHANGED                           |
+| code | 含义                            |
+| ---- | ------------------------------- |
+| 0    | 成功                            |
+| 1    | 内部错误 INTERNAL_ERROR         |
+| 2    | INVALID_ARGS / CONFIG_MISSING   |
+| 3    | AUTH_REQUIRED / AUTH_EXPIRED    |
+| 4    | NETWORK_OFF_CAMPUS              |
+| 5    | CONFIRMATION_REQUIRED           |
+| 6    | RATE_LIMITED / UPSTREAM_TIMEOUT |
+| 7    | UPSTREAM_CHANGED                |

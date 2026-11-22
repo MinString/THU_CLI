@@ -45,7 +45,7 @@ gen_skill() {
   rm -rf "$SKILL_DIR"
   mkdir -p "$SKILL_DIR/scripts"
   cp docs/MANUAL.md "$SKILL_DIR/"
-  cp docs/AGENT.md "$SKILL_DIR/"
+  cp AGENT.md "$SKILL_DIR/"
 
   cat > "$SKILL_DIR/SKILL.md" <<'SKILLEOF'
 ---
