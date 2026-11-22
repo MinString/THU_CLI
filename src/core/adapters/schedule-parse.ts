@@ -120,11 +120,13 @@ export function teachingWeekOf(
   const end = new Date(`${semesterEnd}T23:59:59`);
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return null;
 
-  // 学校口径：学期起始日（常为周六）所在那一周就是第 1 周，
-  // 所以以该周的**周一**为基准，向前算的几天也算第 1 周。
+  // 学校口径（2026-11-22 用 bks_jxrl_all 真实排课核对）：
+  // 学期起始日 2026-09-12 是周六，而第 1 周周一是 **2026-09-14**
+  // （「形势与政策 第8周」落在 11-05，「行健书院 5-12周」首节在 10-12）。
+  // 规则：起始日为周末 → 顺延到下周一；为工作日 → 回退到本周一。
   const startMonday = new Date(start);
-  const dow = (startMonday.getDay() + 6) % 7; // 周一=0
-  startMonday.setDate(startMonday.getDate() - dow);
+  const dow = (startMonday.getDay() + 6) % 7; // 周一=0 … 周日=6
+  startMonday.setDate(startMonday.getDate() + (dow >= 5 ? 7 - dow : -dow));
   const firstMonday = new Date(
     startMonday.getFullYear(),
     startMonday.getMonth(),

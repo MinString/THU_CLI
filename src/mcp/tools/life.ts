@@ -1,0 +1,67 @@
+import { createLearnHelperFromSession } from "../../core/auth/helper-factory.js";
+import { loadSession } from "../../core/auth/session-store.js";
+import {
+  fetchCardBalance,
+  fetchCardTransactions,
+  fetchEleBalance,
+  fetchJieliBuildings,
+  fetchJieliDevices,
+} from "../../core/adapters/life.adapter.js";
+import { getConfigValue } from "../../core/config.js";
+import { ThuError } from "../../core/errors.js";
+import type { Fetch } from "thu-learn-lib";
+
+async function sessionFetch() {
+  const { helper } = await createLearnHelperFromSession();
+  const s = await loadSession();
+  if (!s)
+    throw new ThuError({ code: "AUTH_REQUIRED", message: "未登录", action: "ASK_USER_LOGIN" });
+  return {
+    fetch: ((u, i) => helper.fetchWithSession(u, i)) as Fetch,
+    fingerPrint: s.fingerPrint,
+    fingerGenPrint: s.fingerGenPrint,
+    fingerGenPrint3: s.fingerGenPrint3,
+  };
+}
+
+export class LifeTools {
+  async cardBalance() {
+    return fetchCardBalance(await sessionFetch());
+  }
+
+  async cardTx(opts: { days?: number | undefined; limit?: number | undefined }) {
+    const { items, summary } = await fetchCardTransactions({
+      ...(await sessionFetch()),
+      days: opts.days ?? 7,
+    });
+    return { summary, total: items.length, items: items.slice(0, opts.limit ?? 20) };
+  }
+
+  async elecBalance() {
+    const raw = await fetchEleBalance(await sessionFetch());
+    const threshold = Number(getConfigValue("elec_low_threshold") ?? "20");
+    return { ...raw, low: raw.remainder < threshold, low_threshold: threshold };
+  }
+
+  async washer(opts: { find?: string | undefined; available?: boolean | undefined }) {
+    const find = opts.find ?? getConfigValue("washer_find");
+    if (!find) {
+      throw new ThuError({
+        code: "CONFIG_MISSING",
+        message: "需要楼名关键词 find（如 紫荆6）。",
+        action: "ASK_USER_INPUT",
+      });
+    }
+    const hit = (await fetchJieliBuildings()).find((b) => b.name.includes(find));
+    if (!hit) {
+      throw new ThuError({
+        code: "INVALID_ARGS",
+        message: `找不到楼名含「${find}」的楼栋。`,
+        action: "FIX_ARGS",
+      });
+    }
+    let devices = await fetchJieliDevices(hit.id);
+    if (opts.available) devices = devices.filter((d) => d.status === "idle");
+    return { building: hit.name, idle: devices.filter((d) => d.status === "idle").length, devices };
+  }
+}

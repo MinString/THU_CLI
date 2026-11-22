@@ -5,6 +5,7 @@ import { LoginAdapter } from "./tools/auth.js";
 import { LearnTools } from "./tools/learn.js";
 import { InfoTools } from "./tools/info.js";
 import { NetTools } from "./tools/net.js";
+import { LifeTools } from "./tools/life.js";
 import { ThuError } from "../core/errors.js";
 import { collectBrief } from "../cli/commands/brief.cmd.js";
 
@@ -40,6 +41,7 @@ export function createServer(): McpServer {
   const info = new InfoTools();
   const net = new NetTools();
   const auth = new LoginAdapter();
+  const life = new LifeTools();
 
   server.registerTool(
     "thu_brief",
@@ -225,12 +227,125 @@ export function createServer(): McpServer {
     {
       title: "教务课表",
       description:
-        "获取本学期课表（日期、起止时间、课程名、地点、分类）。直连失败时自动尝试 WebVPN。",
+        "本学期课表（星期、节次、起止时间、课程名、地点、周次、教师）。可用 date（today/tomorrow/YYYY-MM-DD）或 week 过滤。",
+      inputSchema: {
+        date: z.string().optional().describe("today / tomorrow / YYYY-MM-DD"),
+        week: z.number().int().min(1).max(30).optional().describe("教学周"),
+      },
+    },
+    async ({ date, week }) => {
+      try {
+        return jsonResult(await info.schedule({ date, week }));
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "thu_info_grades",
+    {
+      title: "成绩单与 GPA",
+      description:
+        "成绩单（课程/学分/等级/绩点/学期）。summary=true 返回学分加权 GPA 与分学期统计。",
+      inputSchema: {
+        semester: z.string().optional().describe("学期，如 2026-2027-1 / 2026-夏"),
+        summary: z.boolean().optional(),
+      },
+    },
+    async ({ semester, summary }) => {
+      try {
+        return jsonResult(await info.grades({ semester, summary }));
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "thu_info_classroom",
+    {
+      title: "空教室",
+      description: "某楼某天（默认今天）各教室的空闲节次；给 period 则只列该节空闲的教室。",
+      inputSchema: {
+        building: z.string().describe("楼名，如 六教 / 三教"),
+        date: z.string().optional().describe("today / tomorrow / YYYY-MM-DD"),
+        period: z.number().int().min(1).max(6).optional(),
+      },
+    },
+    async ({ building, date, period }) => {
+      try {
+        return jsonResult(await info.classroom({ building, date, period }));
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "thu_life_card_balance",
+    {
+      title: "校园卡余额",
+      description: "校园卡余额（元）、卡号、状态、单笔/日限额、有效期。",
       inputSchema: {},
     },
     async () => {
       try {
-        return jsonResult(await info.schedule());
+        return jsonResult(await life.cardBalance());
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "thu_life_card_tx",
+    {
+      title: "校园卡流水",
+      description: "近 N 天消费/充值流水（最新在前）与汇总（summary 基于全部流水）。",
+      inputSchema: {
+        days: z.number().int().min(1).max(365).optional(),
+        limit: z.number().int().min(1).max(1000).optional(),
+      },
+    },
+    async ({ days, limit }) => {
+      try {
+        return jsonResult(await life.cardTx({ days, limit }));
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "thu_life_elec_balance",
+    {
+      title: "宿舍电费",
+      description: "宿舍剩余电量（度）、楼栋房间、更新时间、低电量告警（low）。",
+      inputSchema: {},
+    },
+    async () => {
+      try {
+        return jsonResult(await life.elecBalance());
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "thu_life_washer",
+    {
+      title: "洗衣机状态",
+      description: "某栋楼洗衣机/烘干机实时状态（免登录）。find 省略时用 config washer_find。",
+      inputSchema: {
+        find: z.string().optional().describe("楼名关键词，如 紫荆6"),
+        available: z.boolean().optional().describe("只看空闲"),
+      },
+    },
+    async ({ find, available }) => {
+      try {
+        return jsonResult(await life.washer({ find, available }));
       } catch (err) {
         return errorResult(err);
       }

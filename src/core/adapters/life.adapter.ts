@@ -67,7 +67,11 @@ export async function fetchJieliBuildings(): Promise<WasherBuilding[]> {
     data?: { text: string; value: string }[];
   };
   if (json.errorCode != null) {
-    throw new Error(json.errorMsg ?? "捷利接口错误");
+    throw new ThuError({
+      code: "UPSTREAM_TIMEOUT",
+      message: json.errorMsg ?? "捷利接口错误",
+      action: "RETRY_LATER",
+    });
   }
   return (json.data ?? [])
     .filter((b) => b.value !== "0")
@@ -86,7 +90,12 @@ export async function fetchJieliDevices(buildingId: string): Promise<WasherDevic
     errorMsg?: string;
     data?: { macUnionCode: string; status: string; floorName: string }[];
   };
-  if (json.errorCode != null) throw new Error(json.errorMsg ?? "捷利状态错误");
+  if (json.errorCode != null)
+    throw new ThuError({
+      code: "UPSTREAM_TIMEOUT",
+      message: json.errorMsg ?? "捷利状态错误",
+      action: "RETRY_LATER",
+    });
 
   return (json.data ?? []).map((item) => {
     const [type, name] = item.macUnionCode.split(" ");
@@ -106,6 +115,7 @@ export async function fetchJieliDevices(buildingId: string): Promise<WasherDevic
 
 import type { Fetch } from "thu-learn-lib";
 import { roamWithCheckSingle } from "../auth/zhjw-roam.js";
+import { ThuError } from "../errors.js";
 
 /** home 漫游的 id 表单 hash（thu-info-app 的 payload 0a993de7…/1）。 */
 const HOME_FORM_REAL =
@@ -164,7 +174,11 @@ export async function fetchEleBalance(params: {
   const building = /lbllouhao[^>]*>(?:<font[^>]*>)?([^<]+)/.exec(html)?.[1]?.trim() ?? "";
   const room = /lblroom[^>]*>(?:<font[^>]*>)?([^<]+)/.exec(html)?.[1]?.trim() ?? "";
   if (!remainderText) {
-    throw new Error("电费页未找到余量字段（可能未绑定房间或页面改版）");
+    throw new ThuError({
+      code: "UPSTREAM_CHANGED",
+      message: "电费页未找到余量字段（可能未绑定房间或页面改版）。",
+      action: "REPORT_BUG",
+    });
   }
   return {
     remainder: Number(remainderText),
@@ -271,7 +285,7 @@ export async function fetchCardBalance(params: {
     }
   })();
   const idserial = u1.resultData?.loginuser;
-  if (!idserial) throw new Error(`校园卡会话无效（未取得 loginuser）: ${t1.slice(0, 60)}`);
+  if (!idserial) throw cardSessionExpired();
 
   // 2. getCardUserinfo（AES-ECB 加密响应）
   const r2 = await params.fetch(`${CARD_HOST}/business/getCardUserinfo`, {
@@ -301,7 +315,11 @@ export async function fetchCardBalance(params: {
     };
   } | null;
   if (!json?.resultData) {
-    throw new Error(`校园卡余额查询失败: ${raw.slice(0, 80)}`);
+    throw new ThuError({
+      code: "UPSTREAM_CHANGED",
+      message: "校园卡余额响应无法解密/解析。",
+      action: "REPORT_BUG",
+    });
   }
   const base = json.resultData.baseAccount ?? {};
   const card = json.resultData.cardInfos?.[0] ?? {};
@@ -333,6 +351,61 @@ export interface CardTxSummary {
   count: number;
 }
 
+function cardSessionExpired(): ThuError {
+  return new ThuError({
+    code: "AUTH_EXPIRED",
+    message: "校园卡会话无效（未取得登录用户）。",
+    action: "ASK_USER_LOGIN",
+    hint: "请运行 `thu auth login --passkey`（或 `thu auth login`）后重试。",
+  });
+}
+
+/** 本地时区 YYYY-MM-DD（不能用 toISOString：那是 UTC，北京凌晨会变成前一天）。 */
+export function localYmd(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${String(d.getFullYear())}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** 响应可能是 {data:"<密文>"} 信封，也可能直接是密文。 */
+export function decryptCardEnvelope(raw: string): unknown {
+  let inner = raw;
+  try {
+    const env = JSON.parse(raw) as { data?: unknown };
+    if (typeof env.data === "string") inner = env.data;
+    else return env; // 明文 JSON
+  } catch {
+    /* 非 JSON → 当作密文 */
+  }
+  return decryptCardResponse(inner);
+}
+
+/**
+ * 翻页拉全量流水。
+ * ⚠️ 实测 pageNumber 从 0 起算（pageNumber=1 返回的是第二页：total=168、pageSize=100
+ * 时只回 68 条；pageSize=5 时首行 rownum_=6）。为不依赖页码基数，从 0 开始翻，
+ * 按流水号去重，凑满 total 或遇到空页即停。
+ */
+export async function fetchAllTradePages(
+  getPage: (pageNumber: number) => Promise<{ rows: Record<string, unknown>[]; total: number }>,
+  maxPages = 50,
+): Promise<Record<string, unknown>[]> {
+  const seen = new Map<string, Record<string, unknown>>();
+  let total = Number.POSITIVE_INFINITY;
+  for (let page = 0; page < maxPages && seen.size < total; page++) {
+    const { rows, total: t } = await getPage(page);
+    if (Number.isFinite(t) && t >= 0) total = t;
+    if (rows.length === 0) {
+      if (page === 0) continue; // 页码可能从 1 起算：第 0 页空，再试第 1 页
+      break;
+    }
+    for (const r of rows) {
+      const key = asStr(r.id) || asStr(r.posjourno) || asStr(r.journo) || JSON.stringify(r);
+      seen.set(key, r);
+    }
+  }
+  return [...seen.values()].sort((a, b) => asStr(b.txdate).localeCompare(asStr(a.txdate)));
+}
+
 /** 查询消费流水（CLI 端预聚合 summary，按文档规格）。 */
 export async function fetchCardTransactions(params: {
   fetch: Fetch;
@@ -348,37 +421,40 @@ export async function fetchCardTransactions(params: {
   });
   const u1 = JSON.parse(await r1.text()) as { resultData?: { loginuser?: string } };
   const idserial: string = u1.resultData?.loginuser ?? "";
-  if (!idserial) throw new Error("校园卡会话无效");
+  if (!idserial) throw cardSessionExpired();
 
   const days = params.days ?? 7;
   const end = new Date();
   const start = new Date(end.getTime() - days * 86_400_000);
-  const fmt = (d: Date) => d.toISOString().slice(0, 10);
 
-  const r2 = await params.fetch(`${CARD_HOST}/business/querySelfTradeList`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
-    body: JSON.stringify({
-      idserial,
-      starttime: fmt(start),
-      endtime: fmt(end),
-      tradetype: "-1",
-      pageSize: params.pageSize ?? 100,
-      pageNumber: 1,
-    }),
-  });
-  const raw = await r2.text();
-  const envelope = (() => {
-    try {
-      return JSON.parse(raw) as { data?: string };
-    } catch {
-      return null;
+  const pageSize = params.pageSize ?? 100;
+  const rows = await fetchAllTradePages(async (pageNumber) => {
+    const r2 = await params.fetch(`${CARD_HOST}/business/querySelfTradeList`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+      body: JSON.stringify({
+        idserial,
+        starttime: localYmd(start),
+        endtime: localYmd(end),
+        tradetype: "-1",
+        pageSize,
+        pageNumber,
+      }),
+    });
+    const raw = await r2.text();
+    const page = decryptCardEnvelope(raw) as {
+      resultData?: { rows?: Record<string, unknown>[]; total?: unknown }; // total 上游可能是字符串
+    } | null;
+    if (!page?.resultData) {
+      throw new ThuError({
+        code: "UPSTREAM_CHANGED",
+        message: "校园卡流水响应无法解密/解析。",
+        action: "REPORT_BUG",
+        hint: "可能会话失效或接口改版；先 thu auth login 后重试。",
+      });
     }
-  })();
-  const json = decryptCardResponse(envelope?.data ?? raw) as {
-    resultData?: { rows?: Record<string, unknown>[] };
-  } | null;
-  const rows = json?.resultData?.rows ?? [];
+    return { rows: page.resultData.rows ?? [], total: Number(page.resultData.total ?? 0) };
+  });
 
   const items: CardTxItem[] = rows.map((tx) => {
     const amountFen = Math.abs(Number(tx.txamt ?? 0));

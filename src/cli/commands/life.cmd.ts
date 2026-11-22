@@ -8,6 +8,7 @@ import {
   fetchCardTransactions,
 } from "../../core/adapters/life.adapter.js";
 import { ThuError } from "../../core/errors.js";
+import { getConfigValue } from "../../core/config.js";
 import { emitError, emitSuccess } from "../output.js";
 
 interface GlobalOpts {
@@ -64,13 +65,15 @@ export function registerLifeCommands(program: Command): void {
       const g = cmd.optsWithGlobals() as GlobalOpts;
       try {
         let buildingId = opts.building;
-        if (!buildingId && opts.find) {
+        // --find 未给时回退到 config washer_find
+        const find = opts.find ?? (buildingId ? undefined : getConfigValue("washer_find"));
+        if (!buildingId && find) {
           const buildings = await fetchJieliBuildings();
-          const hit = buildings.find((b) => b.name.includes(opts.find ?? ""));
+          const hit = buildings.find((b) => b.name.includes(find));
           if (!hit) {
             throw new ThuError({
               code: "INVALID_ARGS",
-              message: `找不到楼名含「${opts.find}」的楼栋。`,
+              message: `找不到楼名含「${find}」的楼栋。`,
               action: "FIX_ARGS",
               hint: "先运行 `thu life washer buildings` 查看列表。",
             });
@@ -81,6 +84,7 @@ export function registerLifeCommands(program: Command): void {
           throw new ThuError({
             code: "INVALID_ARGS",
             message: "需要 --building <id> 或 --find <楼名关键词>。",
+            hint: "或设置默认楼：thu config set washer_find 紫荆6",
             action: "FIX_ARGS",
           });
         }
@@ -129,18 +133,21 @@ export function registerLifeCommands(program: Command): void {
             message: "未登录",
             action: "ASK_USER_LOGIN",
           });
-        const balance = await fetchEleBalance({
+        const raw = await fetchEleBalance({
           fetch: (u, i) => helper.fetchWithSession(u, i),
           fingerPrint: s.fingerPrint,
           fingerGenPrint: s.fingerGenPrint,
           fingerGenPrint3: s.fingerGenPrint3,
         });
+        const threshold = Number(getConfigValue("elec_low_threshold") ?? "20");
+        const balance = { ...raw, low: raw.remainder < threshold, low_threshold: threshold };
         emitSuccess(
           balance,
           { command: "life.elec.balance", json: g.json },
           (d) =>
             `${d.building} ${d.room}: 剩余 ${String(d.remainder)} 度` +
-            (d.update_time ? `（更新于 ${d.update_time}）` : ""),
+            (d.update_time ? `（更新于 ${d.update_time}）` : "") +
+            (d.low ? `\n⚠️ 电量低于 ${String(d.low_threshold)} 度，请尽快充值。` : ""),
         );
       } catch (err) {
         emitError(err, g.json);
@@ -187,9 +194,9 @@ export function registerLifeCommands(program: Command): void {
   card
     .command("tx")
     .description("近期消费流水（附汇总统计）")
-    .option("--days <n>", "查询最近 N 天", "7")
-    .option("--limit <n>", "最多返回几条", "20")
-    .action(async (opts: { days?: string; limit?: string }, cmd) => {
+    .option("--days <n>", "查询最近 N 天（1-365）", "7")
+    .addHelpText("after", "\n返回条数用全局 --limit 控制（默认 20）；summary 始终基于全部流水。")
+    .action(async (opts: { days?: string }, cmd) => {
       const g = cmd.optsWithGlobals() as GlobalOpts;
       try {
         const { helper } = await withFetch();
@@ -202,18 +209,25 @@ export function registerLifeCommands(program: Command): void {
             action: "ASK_USER_LOGIN",
           });
         const days = Number.parseInt(opts.days ?? "7", 10);
-        const limit = Number.parseInt(opts.limit ?? "20", 10);
+        if (!Number.isInteger(days) || days < 1 || days > 365) {
+          throw new ThuError({
+            code: "INVALID_ARGS",
+            message: "--days 必须是 1-365 的整数。",
+            action: "FIX_ARGS",
+          });
+        }
+        const limit = g.limit ?? 20;
         const { items, summary } = await fetchCardTransactions({
           fetch: (u, i) => helper.fetchWithSession(u, i),
           fingerPrint: s.fingerPrint,
           fingerGenPrint: s.fingerGenPrint,
           fingerGenPrint3: s.fingerGenPrint3,
-          days: Number.isFinite(days) ? days : 7,
+          days,
         });
-        const shown = Number.isFinite(limit) ? items.slice(0, limit) : items.slice(0, 20);
+        const shown = items.slice(0, limit);
         emitSuccess(
-          { summary, items: shown },
-          { command: "life.card.tx", json: g.json, fields: g.fields, limit: g.limit },
+          { summary, total: items.length, items: shown },
+          { command: "life.card.tx", json: g.json, fields: g.fields },
           (d) =>
             [
               `近 ${String(days)} 天: 消费 ${String(d.summary.total_spent_yuan)} 元 / 充值 ${String(d.summary.total_recharge_yuan)} 元（${String(d.summary.count)} 笔）`,
