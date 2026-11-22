@@ -12,6 +12,7 @@ import {
 } from "../../core/auth/session-store.js";
 import { clearPasskey } from "../../core/auth/passkey.js";
 import { clearCache } from "../../core/cache.js";
+import { isNetworkError } from "../../core/network.js";
 import {
   createLearnHelperFromSession,
   enrollPasskeyAfterLogin,
@@ -512,24 +513,6 @@ async function loginWithRetry(opts: AuthLoginOptions): Promise<{
 }
 
 /** 登录成功后若无本机 Passkey，询问是否开启（失败不阻塞登录）。 */
-/** 判断是否为网络层错误（DNS/连接/超时），而非认证失败。 */
-function isNetworkError(err: unknown): boolean {
-  const parts: string[] = [];
-  let cur: unknown = err;
-  for (let depth = 0; depth < 3 && cur !== undefined && cur !== null; depth++) {
-    if (cur instanceof Error) {
-      const code = (cur as { code?: unknown }).code;
-      parts.push(cur.name, cur.message, typeof code === "string" ? code : "");
-      cur = (cur as { cause?: unknown }).cause;
-    } else {
-      parts.push(typeof cur === "string" ? cur : "");
-      break;
-    }
-  }
-  return /ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|UND_ERR|fetch failed|socket hang up/i.test(
-    parts.join(" "),
-  );
-}
 
 /** 学号脱敏（本地输出也可能被截图/粘贴到聊天）。 */
 function maskUser(u: string | null | undefined): string {

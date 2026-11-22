@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { Command } from "commander";
 import { setCacheBypass } from "../core/cache.js";
+import { PendingExit } from "./output.js";
 import { registerAuthCommands } from "./commands/auth.cmd.js";
 import { registerLearnCommands } from "./commands/learn.cmd.js";
 import { registerInfoCommands } from "./commands/info.cmd.js";
@@ -38,6 +39,7 @@ registerLifeCommands(program);
 registerConfigCommands(program);
 
 program.parseAsync(process.argv).catch((err: unknown) => {
+  if (err instanceof PendingExit) return; // emitError 正在异步收尾
   process.stderr.write(`[thu:fatal] ${err instanceof Error ? err.stack : String(err)}\n`);
   process.exit(1);
 });

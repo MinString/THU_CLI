@@ -15,6 +15,8 @@ export interface ThuConfig {
   net_username?: string;
   /** `life elec balance` 低电量告警阈值（度，默认 20）。 */
   elec_low_threshold?: string;
+  /** 网络模式：auto（默认，自动探测）/ campus / webvpn。 */
+  network_mode?: string;
 }
 
 export const CONFIG_KEYS = [
@@ -22,6 +24,7 @@ export const CONFIG_KEYS = [
   "classroom_building",
   "net_username",
   "elec_low_threshold",
+  "network_mode",
 ] as const satisfies readonly (keyof ThuConfig)[];
 
 export type ConfigKey = (typeof CONFIG_KEYS)[number];

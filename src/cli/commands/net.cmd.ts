@@ -3,6 +3,7 @@ import { NetAdapter } from "../../core/adapters/net.adapter.js";
 import { srunLoginLogout, detectCampusIp } from "../../core/auth/srun.js";
 import { ThuError } from "../../core/errors.js";
 import { getConfigValue } from "../../core/config.js";
+import { getNetworkMode, probeCampus } from "../../core/network.js";
 import { emitError, emitSuccess } from "../output.js";
 import { promptSecret, promptText } from "../prompt.js";
 
@@ -32,6 +33,29 @@ export function registerNetCommands(program: Command): void {
                 `  计费: ${s.billing_name ?? "-"}`,
               ].join("\n")
             : "当前离线（未认证）。",
+        );
+      } catch (err) {
+        emitError(err, g.json);
+      }
+    });
+
+  net
+    .command("probe")
+    .description("检测当前能否直连校内服务（network_mode=auto 时自动使用，结果缓存 5 分钟）")
+    .option("--force", "忽略缓存，立刻重新探测")
+    .action(async (opts: { force?: boolean }, cmd) => {
+      const g = cmd.optsWithGlobals() as { json?: boolean };
+      try {
+        const mode = getNetworkMode();
+        const r = await probeCampus({ force: Boolean(opts.force) });
+        emitSuccess(
+          { mode, ...r },
+          { command: "net.probe", json: g.json, cached: r.cached },
+          (d) =>
+            `网络模式: ${d.mode}\n校内服务: ${d.on_campus ? "可直连（在校园网内）" : "连不上（可能在校外）"}` +
+            (d.on_campus || d.mode === "webvpn"
+              ? ""
+              : "\n在校外请先 `thu webvpn login`，再 `thu config set network_mode webvpn`。"),
         );
       } catch (err) {
         emitError(err, g.json);

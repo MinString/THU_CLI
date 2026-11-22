@@ -7,6 +7,7 @@ import { InfoTools } from "./tools/info.js";
 import { NetTools } from "./tools/net.js";
 import { LifeTools } from "./tools/life.js";
 import { ThuError } from "../core/errors.js";
+import { classifyNetworkError } from "../core/network.js";
 import { collectBrief } from "../cli/commands/brief.cmd.js";
 
 /**
@@ -20,11 +21,13 @@ function jsonResult(payload: unknown) {
   };
 }
 
-function errorResult(err: unknown) {
+async function errorResult(err: unknown) {
+  const classified = await classifyNetworkError(err).catch(() => null);
+  const e = classified ?? err;
   const thuErr =
-    err instanceof ThuError
-      ? err.toJSON()
-      : { ok: false, error: { code: "INTERNAL_ERROR", message: String(err) } };
+    e instanceof ThuError
+      ? e.toJSON()
+      : { ok: false, error: { code: "INTERNAL_ERROR", message: String(e) } };
   return {
     content: [{ type: "text" as const, text: JSON.stringify(thuErr, null, 2) }],
     isError: true,

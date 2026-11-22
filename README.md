@@ -16,14 +16,14 @@
 | **info**   | `semester`、`schedule`、`grades`、`classroom`                                                                      | 需要       |
 | **life**   | `card balance/tx`、`elec balance/history`                                                                          | 需要       |
 | **life**   | `washer buildings/status`                                                                                          | 不需要     |
-| **net**    | `status`                                                                                                           | 不需要     |
+| **net**    | `status`、`probe`                                                                                                  | 不需要     |
 | **net**    | `login`、`logout`（写操作，需 `--confirm`）                                                                        | 校园网账号 |
 | **brief**  | 今日简报（课程 + 作业紧迫度 + 公告 + 校园网）                                                                      | 需要       |
 | **webvpn** | `status`、`login`、`url`                                                                                           | —          |
 | **config** | `get`、`set`、`unset`                                                                                              | —          |
 | **mcp**    | `serve`（18 个只读工具）                                                                                           | —          |
 
-尚未提供的功能：`life library`、WebVPN 自动路由。
+尚未提供的功能：`life library`、校外时除课表外的命令走 WebVPN。
 
 ## 安装
 

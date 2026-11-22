@@ -1,5 +1,6 @@
 import { ThuError } from "../errors.js";
 import { TTL, withCache } from "../cache.js";
+import { isNetworkError, isOffCampus } from "../network.js";
 import type { Learn2018Helper } from "thu-learn-lib";
 import { loadSession } from "../auth/session-store.js";
 import { fetchScheduleViaWebVpn } from "../auth/webvpn.js";
@@ -162,8 +163,36 @@ export class InfoAdapter {
     return withCache("info.schedule", null, TTL.SLOW, () => this.scheduleUncached());
   }
 
+  private fetchViaWebVpn(): Promise<string> {
+    return fetchScheduleViaWebVpn({
+      fetch: (u, i) => this.helper.fetchWithSession(u, i),
+      semesterStart: this.rangeStart(),
+      semesterEnd: this.rangeEnd(),
+    });
+  }
+
   private async scheduleUncached(): Promise<NormalizedScheduleItem[]> {
     const failures: string[] = [];
+    const errors: unknown[] = [];
+
+    // 校外（network_mode=webvpn，或 auto 探测到连不上校内服务）：只走 WebVPN，
+    // 不去直连 zhjw——校外直连要么被挡要么卡到 TCP 超时
+    if (await isOffCampus()) {
+      try {
+        const items = parseJxrlJsonp(await this.fetchViaWebVpn());
+        if (items.length > 0) return items;
+        failures.push("WebVPN: 空数据");
+      } catch (err) {
+        if (err instanceof ThuError && err.code.startsWith("AUTH")) throw err;
+        failures.push(`WebVPN: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      throw new ThuError({
+        code: "NETWORK_OFF_CAMPUS",
+        message: `当前不在校园网内，WebVPN 也没取到课表（${failures.join("；")}）。`,
+        action: "CHECK_NETWORK",
+        hint: "连接校园网后重试；或先 `thu webvpn login` 建立 WebVPN 会话。",
+      });
+    }
 
     // 路径 1：直连（校内网或已有 zhjw 会话）
     const directUrl =
@@ -175,6 +204,7 @@ export class InfoAdapter {
       if (items.length > 0) return items;
       failures.push("直连: 空数据/未登录");
     } catch (err) {
+      errors.push(err);
       failures.push(`直连: ${err instanceof Error ? err.message : String(err)}`);
     }
 
@@ -207,22 +237,30 @@ export class InfoAdapter {
       if (items.length > 0) return items;
       failures.push("portal: 空数据");
     } catch (err) {
+      errors.push(err);
       failures.push(`portal: ${err instanceof Error ? err.message : String(err)}`);
     }
 
     // 路径 3：WebVPN 漫游（jxmh JSON，需 thu webvpn login）
     try {
-      const text = await fetchScheduleViaWebVpn({
-        fetch: (u, i) => this.helper.fetchWithSession(u, i),
-        semesterStart: this.rangeStart(),
-        semesterEnd: this.rangeEnd(),
-      });
+      const text = await this.fetchViaWebVpn();
       const items = parseJxrlJsonp(text);
       if (items.length > 0) return items;
       failures.push("WebVPN: 空数据");
     } catch (err) {
+      errors.push(err);
       failures.push(`WebVPN: ${err instanceof Error ? err.message : String(err)}`);
     }
+
+    // 三条路都是网络层失败 → 不是「学校改版」，交给 emitError 按网络环境归类（exit 4 / 6）
+    const first = errors[0];
+    if (errors.length === 3 && errors.every((e) => isNetworkError(e)) && first instanceof Error)
+      throw first;
+    // 有认证类错误 → 优先报认证（exit 3），别误导成改版
+    const authErr = errors.find(
+      (e): e is ThuError => e instanceof ThuError && e.code.startsWith("AUTH"),
+    );
+    if (authErr) throw authErr;
 
     throw new ThuError({
       code: "UPSTREAM_CHANGED",

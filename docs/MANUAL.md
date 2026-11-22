@@ -129,6 +129,25 @@ thu config unset <key>
 | `net_username`       | `net login/logout` 默认使用的账号               |
 | `elec_low_threshold` | 低电量告警阈值（度，默认 20）                   |
 
+## 网络环境（network_mode）
+
+```bash
+thu net probe [--force]                 # 当前能否直连校内服务
+thu config set network_mode webvpn      # 在校外时
+```
+
+- `auto`（默认）：2 秒超时探测教务服务器，「能连上」缓存 5 分钟、「连不上」缓存 30 秒
+- `campus`：认定在校内，不探测
+- `webvpn`：认定在校外
+
+在校外（`webvpn`，或 `auto` 判断连不上）时，`info schedule` 只走 WebVPN 通道（需先 `thu webvpn login`），
+不再去直连教务。其它校内命令目前**不会**改走 WebVPN，网络失败时按下表报错：
+
+| 情况                         | 错误码               | 退出码 |
+| ---------------------------- | -------------------- | ------ |
+| 连不上校内服务（多半在校外） | `NETWORK_OFF_CAMPUS` | 4      |
+| 校内是通的，只是该服务连不上 | `UPSTREAM_TIMEOUT`   | 6      |
+
 ## 一站式
 
 ```bash

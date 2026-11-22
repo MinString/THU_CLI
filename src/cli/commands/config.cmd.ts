@@ -39,6 +39,7 @@ export function registerConfigCommands(program: Command): void {
         "  classroom_building  info classroom 的默认楼名（如 六教）",
         "  net_username        net login/logout 的默认校园网账号",
         "  elec_low_threshold  life elec balance 低电量告警阈值（度，默认 20）",
+        "  network_mode        auto（默认，自动探测是否在校内）/ campus / webvpn",
       ].join("\n"),
     );
 
@@ -49,6 +50,13 @@ export function registerConfigCommands(program: Command): void {
       const g = cmd.optsWithGlobals<GlobalOpts>();
       try {
         assertKey(key);
+        if (key === "network_mode" && !["auto", "campus", "webvpn"].includes(value)) {
+          throw new ThuError({
+            code: "INVALID_ARGS",
+            message: "network_mode 只能是 auto / campus / webvpn",
+            action: "FIX_ARGS",
+          });
+        }
         if (key === "elec_low_threshold" && !Number.isFinite(Number(value))) {
           throw new ThuError({
             code: "INVALID_ARGS",

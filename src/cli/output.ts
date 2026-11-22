@@ -1,5 +1,6 @@
 import { ThuError } from "../core/errors.js";
 import { lastCacheHit } from "../core/cache.js";
+import { classifyNetworkError, isNetworkError } from "../core/network.js";
 
 export interface OutputOptions {
   json?: boolean | undefined;
@@ -70,22 +71,43 @@ export function emitSuccess<T>(
   }
 }
 
-export function emitError(err: unknown, explicitJson?: boolean): never {
-  const thuErr =
-    err instanceof ThuError
-      ? err
-      : new ThuError({
-          code: "INTERNAL_ERROR",
-          message: err instanceof Error ? err.message : String(err),
-          action: "REPORT_BUG",
-          hint: "发生未预期内部错误，请附加 --debug 重新运行或检查上游接口变化。",
-          cause: err,
-        });
+/** emitError 转入异步收尾时抛出的哨兵，入口处吞掉即可（结果已由收尾逻辑输出）。 */
+export class PendingExit extends Error {
+  constructor() {
+    super("pending-exit");
+    this.name = "PendingExit";
+  }
+}
 
+function finishError(thuErr: ThuError, explicitJson?: boolean): never {
   if (shouldOutputJson(explicitJson)) {
     process.stdout.write(`${JSON.stringify(thuErr.toJSON())}\n`);
   } else {
     process.stderr.write(`[${thuErr.code}] ${thuErr.message}\n提示: ${thuErr.hint}\n`);
   }
   process.exit(thuErr.exitCode);
+}
+
+function toThuError(err: unknown): ThuError {
+  return err instanceof ThuError
+    ? err
+    : new ThuError({
+        code: "INTERNAL_ERROR",
+        message: err instanceof Error ? err.message : String(err),
+        action: "REPORT_BUG",
+        hint: "发生未预期内部错误，请附加 --debug 重新运行或检查上游接口变化。",
+        cause: err,
+      });
+}
+
+export function emitError(err: unknown, explicitJson?: boolean): never {
+  if (isNetworkError(err)) {
+    // 网络层错误：先探测是否在校内，再决定是 exit 4 还是 exit 6
+    void classifyNetworkError(err).then(
+      (classified) => finishError(classified ?? toThuError(err), explicitJson),
+      () => finishError(toThuError(err), explicitJson),
+    );
+    throw new PendingExit();
+  }
+  finishError(toThuError(err), explicitJson);
 }
