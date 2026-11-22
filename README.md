@@ -1,51 +1,66 @@
 # THU-CLI
 
-清华一站式 **Agent-First** CLI（`thu`）。把高频校园服务封装为确定性、低延迟、管道友好的命令行工具，
-供人类与 AI Agent 共用。设计规范见 [docs/DESIGN.md](docs/DESIGN.md)，Agent 速查见 [docs/AGENT.md](docs/AGENT.md)。
+清华一站式 **Agent-First** CLI（`thu`）。把高频校园服务封装成确定性、管道友好的命令行工具，人类和 AI Agent 共用同一套。
 
-根目录下`thu_cli.md`可以作为功能指导。
+- 人类用户手册：[docs/MANUAL.md](docs/MANUAL.md)（全部命令 + 上游接口参考）
+- Agent 速查：[AGENT.md](AGENT.md)（协议、退出码、MCP 工具）
+- 设计规范：[docs/DESIGN.md](docs/DESIGN.md)
+- 功能指导（原始需求文档）：根目录下的 [thu_cli.md](thu_cli.md)
 
-## 状态一览
+## 功能一览
 
-| 模块      | 命令                                                         | 状态                               |
-| --------- | ------------------------------------------------------------ | ---------------------------------- |
-| **auth**  | `login`（密码+2FA / 实名扫码 / Passkey）、`status`、`logout` | ✅ 全部真实可用                    |
-| **learn** | `courses`、`hw`、`notices`、`files`、`download`              | ✅ 真实可用                        |
-| **info**  | `semester`                                                   | ✅ 真实可用                        |
-| **info**  | `schedule`、`grades`                                         | ⏳ 需 CAS 换票 / WebVPN（Phase 3） |
-| **net**   | `status`                                                     | ✅ 真实可用                        |
-| **net**   | `login`、`logout`                                            | ⏳ srun 写协议未实现               |
-| **life**  | `card`、`elec`、`washer`                                     | ⏳ 独立 CAS / 上游已下线           |
-| **mcp**   | `serve`（7 个只读工具）                                      | ✅ 真实可用                        |
+| 模块       | 命令                                                                                                               | 登录       |
+| ---------- | ------------------------------------------------------------------------------------------------------------------ | ---------- |
+| **auth**   | `login`（密码+2FA / 实名扫码 / Passkey）、`status`、`refresh`、`logout`、`passkey status/delete`                   | —          |
+| **learn**  | `courses`、`hw`、`notices`、`files`、`download`、`download-course`、`hw-download`、`discussions`、`questionnaires` | 需要       |
+| **info**   | `semester`、`schedule`、`grades`、`classroom`                                                                      | 需要       |
+| **life**   | `card balance/tx`、`elec balance`                                                                                  | 需要       |
+| **life**   | `washer buildings/status`                                                                                          | 不需要     |
+| **net**    | `status`                                                                                                           | 不需要     |
+| **net**    | `login`、`logout`（写操作，需 `--confirm`）                                                                        | 校园网账号 |
+| **brief**  | 今日简报（课程 + 作业紧迫度 + 公告 + 校园网）                                                                      | 需要       |
+| **webvpn** | `status`、`login`、`url`                                                                                           | —          |
+| **config** | `get`、`set`、`unset`                                                                                              | —          |
+| **mcp**    | `serve`（17 个只读工具）                                                                                           | —          |
 
-## 三种登录方式
+尚未提供的功能：`life elec history`、`life library`、`--no-cache` 缓存层、WebVPN 自动路由。
+
+## 安装
 
 ```bash
-thu auth login              # 交互选择
-thu auth login --qr         # 实名认证扫码（国家网络身份认证 APP）
-thu auth login --passkey    # Passkey 无密码（WebAuthn，软件验证器）
+git clone <repo> && cd THU_CLI
+npm install
+ln -sf "$(pwd)/bin/thu" ~/.local/bin/thu   # 之后在任意目录直接 `thu …`
 ```
 
-二次认证全程终端完成（企业微信 / 短信 / TOTP），可信任设备免后续验证。
+确认 `~/.local/bin` 在 `PATH` 里。不想装全局命令的话，在仓库里用 `./bin/thu …` 或 `npm run thu -- …` 也行。
 
 ## 快速开始
 
 ```bash
-npm install
-npm run verify    # typecheck + eslint + prettier + 92 tests
-npm run dev -- auth status
-npm run dev -- learn hw --unsubmitted
-npm run dev -- net status
-npm run dev -- mcp serve        # stdio MCP Server
+thu auth login --passkey     # 登录（首次用 `thu auth login`，登录后可开启 Passkey）
+thu brief                    # 今天有什么
+thu info schedule --date today
+thu learn hw --unsubmitted --due-within 7
+thu life card balance
+thu life washer status --find 紫荆6 --available
 ```
 
-## 核心铁律
+一次登录后约 2 小时内，教务、校园卡、电费都免密可用；过期后命令返回 exit 3，重新登录即可。
 
-1. **Agent-First**：非 TTY 默认紧凑 JSON，TTY 下人类可读，`--json` 强制
-2. **严格流分离**：数据只写 stdout，日志只写 stderr（自动脱敏）
-3. **Fail-Fast**：除 `auth login` 外不阻塞 stdin，错误即返回结构化信封 + 非零退出码
-4. **内核外壳解耦**：`core/adapters` 无 CLI 依赖，CLI 与 MCP 共享同一套行为
+## 核心约定
 
-## 开发约定
+1. **Agent-First**：非 TTY 默认输出紧凑 JSON 信封，TTY 下输出人类可读文本，`--json` 强制 JSON
+2. **流分离**：数据只写 stdout，日志只写 stderr（自动脱敏，学号显示为 `2026***39`）
+3. **Fail-Fast**：除 `auth login` 外不阻塞 stdin；出错立即返回结构化错误和语义化退出码（见 AGENT.md）
+4. **写操作护栏**：写命令不带 `--confirm` 一律拒绝（exit 5），支持 `--dry-run`
+5. **敏感数据**：会话 0600；Passkey 私钥用 AES-256-GCM 加密，主密钥存系统 keyring；密码绝不落盘
 
-功能走 feature 分支 → PR → CI 全绿（typecheck/lint/format/test）→ squash merge。
+## 开发
+
+```bash
+npm run verify    # typecheck + eslint + prettier + vitest
+./scripts/package.sh [--mcp|--skill|--bin]   # 打包 MCP 配置 / Agent Skill / 独立运行包
+```
+
+流程：feature 分支 → CI 全绿 → 合入 main。

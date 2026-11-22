@@ -47,6 +47,15 @@ export function registerNetCommands(program: Command): void {
     .action(async (opts: { confirm?: boolean; dryRun?: boolean; username?: string }, cmd) => {
       const g = cmd.optsWithGlobals() as { json?: boolean };
       try {
+        // 护栏先于任何网络请求：非 dry-run 必须带 --confirm
+        if (!opts.dryRun && !opts.confirm) {
+          throw new ThuError({
+            code: "CONFIRMATION_REQUIRED",
+            message: "校园网上线是写操作，需携带 --confirm。",
+            action: "ASK_USER_CONFIRM",
+            hint: "thu net login --confirm（可加 --dry-run 预览）",
+          });
+        }
         // 探测 IP（同时验证在校园网内）
         const ip = await detectCampusIp();
 
@@ -59,14 +68,6 @@ export function registerNetCommands(program: Command): void {
           return;
         }
 
-        if (!opts.confirm) {
-          throw new ThuError({
-            code: "CONFIRMATION_REQUIRED",
-            message: "校园网上线是写操作，需携带 --confirm。",
-            action: "ASK_USER_CONFIRM",
-            hint: "thu net login --confirm（可加 --dry-run 预览）",
-          });
-        }
         if (!process.stdin.isTTY) {
           throw new ThuError({
             code: "AUTH_REQUIRED",
