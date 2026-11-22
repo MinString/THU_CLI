@@ -23,7 +23,7 @@
 | **config** | `get`、`set`、`unset`                                                                                              | —          |
 | **mcp**    | `serve`（17 个只读工具）                                                                                           | —          |
 
-尚未提供的功能：`life elec history`、`life library`、`--no-cache` 缓存层、WebVPN 自动路由。
+尚未提供的功能：`life elec history`、`life library`、WebVPN 自动路由。
 
 ## 安装
 

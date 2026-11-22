@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { Command } from "commander";
+import { setCacheBypass } from "../core/cache.js";
 import { registerAuthCommands } from "./commands/auth.cmd.js";
 import { registerLearnCommands } from "./commands/learn.cmd.js";
 import { registerInfoCommands } from "./commands/info.cmd.js";
@@ -19,7 +20,12 @@ program
   .option("--json", "强制以紧凑 JSON 输出（非 TTY 时默认开启）")
   .option("--fields <csv>", "字段白名单（压缩 Agent 上下文）")
   .option("--limit <n>", "限制列表条数", (v: string) => Number.parseInt(v, 10))
-  .option("--debug", "输出 stderr 调试日志");
+  .option("--debug", "输出 stderr 调试日志")
+  .option("--no-cache", "跳过本地短期缓存，强制请求上游")
+  .hook("preAction", (thisCommand) => {
+    const opts = thisCommand.optsWithGlobals<{ cache?: boolean }>();
+    setCacheBypass(opts.cache === false);
+  });
 
 registerAuthCommands(program);
 registerLearnCommands(program);

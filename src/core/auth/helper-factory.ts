@@ -5,6 +5,7 @@ import { runDoubleAuth, type DoubleAuthIO } from "./double-auth.js";
 import { runSmrzLogin } from "./smrz.js";
 import { enrollPasskey, loadPasskey, verifyPasskeyLogin } from "./passkey.js";
 import { establishWebVpnSession } from "./webvpn.js";
+import { clearCache } from "../cache.js";
 import {
   cloneJar,
   generateFingerPrint,
@@ -111,6 +112,7 @@ export async function loginLearnWithCredentials(
     learnJar: structuredClone(helper.getCookieJar()),
     updatedAt: new Date().toISOString(),
   };
+  clearCache(); // 新登录（可能换了账号）→ 旧缓存作废
   await saveSession(session, opts);
   return session;
 }
@@ -169,6 +171,7 @@ export async function loginLearnWithQrCode(params: {
     learnJar: structuredClone(helper.getCookieJar()),
     updatedAt: new Date().toISOString(),
   };
+  clearCache(); // 新登录（可能换了账号）→ 旧缓存作废
   await saveSession(session, params.opts);
   return session;
 }
@@ -211,6 +214,7 @@ export async function loginLearnWithPasskey(opts?: StateDirOptions): Promise<Sto
     learnJar: structuredClone(helper.getCookieJar()),
     updatedAt: new Date().toISOString(),
   };
+  clearCache(); // 新登录（可能换了账号）→ 旧缓存作废
   await saveSession(session, opts);
   return session;
 }

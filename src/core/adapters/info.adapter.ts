@@ -1,4 +1,5 @@
 import { ThuError } from "../errors.js";
+import { TTL, withCache } from "../cache.js";
 import type { Learn2018Helper } from "thu-learn-lib";
 import { loadSession } from "../auth/session-store.js";
 import { fetchScheduleViaWebVpn } from "../auth/webvpn.js";
@@ -118,6 +119,15 @@ export class InfoAdapter {
 
   /** 当前学期（来自网络学堂，可用）。 */
   async currentSemester(): Promise<{ id: string; name: string; start: string; end: string }> {
+    return withCache("info.semester", null, TTL.SLOW, () => this.currentSemesterUncached());
+  }
+
+  private async currentSemesterUncached(): Promise<{
+    id: string;
+    name: string;
+    start: string;
+    end: string;
+  }> {
     const resp = await this.helper.fetchWithSession(
       "https://learn.tsinghua.edu.cn/b/kc/zhjw_v_code_xnxq/getCurrentAndNextSemester?_csrf=",
       { headers: this.xsrfHeaders() },
@@ -149,6 +159,10 @@ export class InfoAdapter {
    * 数据源：bks_jxrl_all 返回服务端已剔除放假周的实际上课日，无需自己推周次。
    */
   async schedule(): Promise<NormalizedScheduleItem[]> {
+    return withCache("info.schedule", null, TTL.SLOW, () => this.scheduleUncached());
+  }
+
+  private async scheduleUncached(): Promise<NormalizedScheduleItem[]> {
     const failures: string[] = [];
 
     // 路径 1：直连（校内网或已有 zhjw 会话）
@@ -231,6 +245,12 @@ export class InfoAdapter {
    * --semester 由调用方过滤。
    */
   async grades(): Promise<
+    { course_name: string; credit: number; grade: string; point: number; semester: string }[]
+  > {
+    return withCache("info.grades", null, TTL.MEDIUM, () => this.gradesUncached());
+  }
+
+  private async gradesUncached(): Promise<
     { course_name: string; credit: number; grade: string; point: number; semester: string }[]
   > {
     const session = await loadSession();

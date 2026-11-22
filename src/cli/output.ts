@@ -1,4 +1,5 @@
 import { ThuError } from "../core/errors.js";
+import { lastCacheHit } from "../core/cache.js";
 
 export interface OutputOptions {
   json?: boolean | undefined;
@@ -54,7 +55,7 @@ export function emitSuccess<T>(
       meta: {
         command: opts.command,
         fetched_at: new Date().toISOString(),
-        cached: opts.cached ?? false,
+        cached: opts.cached ?? lastCacheHit(),
         ...(Array.isArray(projected) ? { count: projected.length } : {}),
       },
     };

@@ -116,6 +116,7 @@ export async function fetchJieliDevices(buildingId: string): Promise<WasherDevic
 import type { Fetch } from "thu-learn-lib";
 import { roamWithCheckSingle } from "../auth/zhjw-roam.js";
 import { ThuError } from "../errors.js";
+import { TTL, withCache } from "../cache.js";
 
 /** home 漫游的 id 表单 hash（thu-info-app 的 payload 0a993de7…/1）。 */
 const HOME_FORM_REAL =
@@ -159,7 +160,7 @@ function decodeGb(buf: Buffer): string {
 }
 
 /** 查询电费余量。 */
-export async function fetchEleBalance(params: {
+async function fetchEleBalanceUncached(params: {
   fetch: Fetch;
   fingerPrint: string;
   fingerGenPrint?: string | undefined;
@@ -265,7 +266,7 @@ export interface CardBalance {
 }
 
 /** 查询卡余额与状态。 */
-export async function fetchCardBalance(params: {
+async function fetchCardBalanceUncached(params: {
   fetch: Fetch;
   fingerPrint: string;
   fingerGenPrint?: string | undefined;
@@ -407,7 +408,7 @@ export async function fetchAllTradePages(
 }
 
 /** 查询消费流水（CLI 端预聚合 summary，按文档规格）。 */
-export async function fetchCardTransactions(params: {
+async function fetchCardTransactionsUncached(params: {
   fetch: Fetch;
   fingerPrint: string;
   fingerGenPrint?: string | undefined;
@@ -493,4 +494,30 @@ export async function fetchCardTransactions(params: {
       count: items.length,
     },
   };
+}
+
+/** fetchEleBalance（带 life.elec 缓存）。 */
+export async function fetchEleBalance(params: SessionParams): Promise<EleBalance> {
+  return withCache("life.elec", {}, TTL.FAST, () => fetchEleBalanceUncached(params));
+}
+
+/** fetchCardBalance（带 life.card 缓存）。 */
+export async function fetchCardBalance(params: SessionParams): Promise<CardBalance> {
+  return withCache("life.card", {}, TTL.FAST, () => fetchCardBalanceUncached(params));
+}
+
+/** fetchCardTransactions（带 life.card_tx 缓存）。 */
+export async function fetchCardTransactions(
+  params: SessionParams & { days?: number | undefined; pageSize?: number | undefined },
+): Promise<{ items: CardTxItem[]; summary: CardTxSummary }> {
+  return withCache("life.card_tx", { days: params.days, pageSize: params.pageSize }, TTL.FAST, () =>
+    fetchCardTransactionsUncached(params),
+  );
+}
+
+interface SessionParams {
+  fetch: Fetch;
+  fingerPrint: string;
+  fingerGenPrint?: string | undefined;
+  fingerGenPrint3?: string | undefined;
 }

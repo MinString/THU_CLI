@@ -11,6 +11,7 @@ import {
   saveSession,
 } from "../../core/auth/session-store.js";
 import { clearPasskey } from "../../core/auth/passkey.js";
+import { clearCache } from "../../core/cache.js";
 import {
   createLearnHelperFromSession,
   enrollPasskeyAfterLogin,
@@ -288,8 +289,9 @@ export function registerAuthCommands(program: Command): void {
       const globalOpts = cmd.optsWithGlobals() as { json?: boolean };
       try {
         await clearSession();
+        const cleared = clearCache();
         emitSuccess(
-          { logged_out: true },
+          { logged_out: true, cache_cleared: cleared },
           { command: "auth.logout", json: globalOpts.json },
           () => "已清除本地会话。",
         );
@@ -428,6 +430,7 @@ async function loginWithCookieImport(
     learnJar: { [LEARN_HOST]: cookies },
     updatedAt: new Date().toISOString(),
   };
+  clearCache(); // 新登录（可能换了账号）→ 旧缓存作废
   await saveSession(session);
 
   // 用导入的 Cookie 实际打一次上游验证有效性

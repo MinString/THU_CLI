@@ -1,4 +1,5 @@
 import { ThuError } from "../errors.js";
+import { TTL, withCache } from "../cache.js";
 import type { Learn2018Helper } from "thu-learn-lib";
 import { ContentType, CourseType } from "thu-learn-lib";
 
@@ -202,6 +203,12 @@ export class LearnAdapter {
   constructor(private readonly helper: Learn2018Helper) {}
 
   async listCourses(semesterId?: string): Promise<NormalizedCourse[]> {
+    return withCache("learn.courses", { semesterId }, TTL.SLOW, () =>
+      this.listCoursesUncached(semesterId),
+    );
+  }
+
+  private async listCoursesUncached(semesterId?: string): Promise<NormalizedCourse[]> {
     try {
       const semester = semesterId ?? (await this.helper.getCurrentSemester()).id;
       const courses = await this.helper.getCourseList(semester, CourseType.STUDENT);
@@ -220,6 +227,15 @@ export class LearnAdapter {
 
   /** 一次拉全部课程的作业（并行，失败降级为部分结果）。 */
   async listHomework(params: {
+    courseId?: string | undefined;
+    unsubmittedOnly?: boolean | undefined;
+    dueWithinDays?: number | undefined;
+    semesterId?: string | undefined;
+  }): Promise<NormalizedHomework[]> {
+    return withCache("learn.hw", params, TTL.MEDIUM, () => this.listHomeworkUncached(params));
+  }
+
+  private async listHomeworkUncached(params: {
     courseId?: string | undefined;
     unsubmittedOnly?: boolean | undefined;
     dueWithinDays?: number | undefined;
@@ -303,6 +319,15 @@ export class LearnAdapter {
   }
 
   async listNotices(params: {
+    courseId?: string | undefined;
+    unreadOnly?: boolean | undefined;
+    since?: string | undefined;
+    semesterId?: string | undefined;
+  }): Promise<NormalizedNotice[]> {
+    return withCache("learn.notices", params, TTL.MEDIUM, () => this.listNoticesUncached(params));
+  }
+
+  private async listNoticesUncached(params: {
     courseId?: string | undefined;
     unreadOnly?: boolean | undefined;
     since?: string | undefined;
