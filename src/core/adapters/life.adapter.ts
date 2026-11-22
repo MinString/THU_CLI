@@ -629,3 +629,104 @@ export async function fetchElePayRecords(
     fetchElePayRecordsUncached(params),
   );
 }
+
+// ---------- 图书馆座位 ----------
+
+/** 座位预约系统的 id 表单 hash（thu-info-app 同款）；checkSingle 后跳 http://seat.lib.tsinghua.edu.cn/?ticket=… */
+const SEAT_FORM_URL =
+  "https://id.tsinghua.edu.cn/do/off/ui/auth/login/form/ef84f6d6784f6b834e5214f432d6173f/0";
+const SEAT_API = "https://seat.lib.tsinghua.edu.cn/api.php";
+
+export interface LibrarySeatArea {
+  library: string;
+  floor: string;
+  area: string;
+  total: number;
+  available: number;
+  /** 该区域当天是否开放。 */
+  open: boolean;
+}
+
+interface SeatNode {
+  id: number;
+  name: string;
+  isValid?: number;
+  /** 上游有时给字符串，按 unknown 处理再 Number()。 */
+  TotalCount?: unknown;
+  UnavailableSpace?: unknown;
+  childArea?: SeatNode[];
+}
+
+/** 解析 api.php 的统一信封 {status, msg, data:{list}}。 */
+export function parseSeatEnvelope(raw: unknown): unknown {
+  const env = raw as { status?: unknown; msg?: unknown; data?: { list?: unknown } } | null;
+  if (env?.status !== 1 || env.data === undefined) {
+    throw new ThuError({
+      code: "UPSTREAM_CHANGED",
+      message: `图书馆座位接口返回异常：${typeof env?.msg === "string" ? env.msg : "无法解析"}`,
+      action: "REPORT_BUG",
+    });
+  }
+  return env.data.list;
+}
+
+/** 把「某楼层当天的区域列表」归一化。 */
+export function normalizeSeatAreas(
+  library: string,
+  floor: string,
+  areas: SeatNode[],
+): LibrarySeatArea[] {
+  return areas.map((a) => {
+    const total = Number(a.TotalCount ?? 0);
+    const unavailable = Number(a.UnavailableSpace ?? 0);
+    return {
+      library,
+      floor,
+      area: a.name,
+      total,
+      available: Math.max(0, total - unavailable),
+      open: a.isValid === 1,
+    };
+  });
+}
+
+/** 各馆各楼层各区域的剩余座位（实时，不缓存）。find 按馆名关键词过滤。 */
+export async function fetchLibrarySeats(
+  params: SessionParams & { find?: string | undefined; date?: Date | undefined },
+): Promise<LibrarySeatArea[]> {
+  await roamWithCheckSingle({
+    fetch: params.fetch,
+    fingerPrint: params.fingerPrint,
+    fingerGenPrint: params.fingerGenPrint,
+    fingerGenPrint3: params.fingerGenPrint3,
+    targetUrl: SEAT_FORM_URL,
+    isSolved: (url) => url.includes("seat.lib.tsinghua.edu.cn"),
+  });
+  const get = async (p: string): Promise<unknown> =>
+    parseSeatEnvelope(await (await params.fetch(SEAT_API + p)).json());
+  const day = localYmd(params.date ?? new Date());
+
+  const find = params.find;
+  const libs = ((await get("/areas/1/tree/1")) as SeatNode[]).filter(
+    (l) => l.isValid === 1 && (find === undefined || l.name.includes(find)),
+  );
+  if (find !== undefined && libs.length === 0) {
+    throw new ThuError({
+      code: "INVALID_ARGS",
+      message: `找不到馆名含「${find}」的开放图书馆。`,
+      action: "FIX_ARGS",
+      hint: "不带 --find 可列出全部馆。",
+    });
+  }
+
+  const out: LibrarySeatArea[] = [];
+  for (const lib of libs) {
+    const floors = ((await get(`/areas/${String(lib.id)}`)) as SeatNode).childArea ?? [];
+    for (const fl of floors.filter((f) => f.isValid === 1)) {
+      const areas =
+        ((await get(`/areas/${String(fl.id)}/date/${day}`)) as SeatNode).childArea ?? [];
+      out.push(...normalizeSeatAreas(lib.name, fl.name, areas));
+    }
+  }
+  return out;
+}

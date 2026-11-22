@@ -4,6 +4,7 @@ import {
   fetchJieliBuildings,
   fetchJieliDevices,
   fetchEleBalance,
+  fetchLibrarySeats,
   fetchElePayRecords,
   fetchCardBalance,
   fetchCardTransactions,
@@ -203,6 +204,53 @@ export function registerLifeCommands(program: Command): void {
                       `  ${x.time}  ${x.amount_yuan === null ? "?" : String(x.amount_yuan)} 元  ${x.status}  ${x.building}`,
                   ),
                 ].join("\n"),
+        );
+      } catch (err) {
+        emitError(err, g.json);
+      }
+    });
+
+  // ---- library ----
+  const library = life.command("library").description("图书馆");
+
+  library
+    .command("seats")
+    .description("各馆各楼层各区域的剩余座位（实时，不缓存）")
+    .option("--find <keyword>", "按馆名关键词过滤（如 北馆 / 文图）")
+    .option("--available", "只列有空位且开放的区域")
+    .action(async (opts: { find?: string; available?: boolean }, cmd) => {
+      const g = cmd.optsWithGlobals() as GlobalOpts;
+      try {
+        const { helper } = await withFetch();
+        const s = await (await import("../../core/auth/session-store.js")).loadSession();
+        if (!s)
+          throw new ThuError({
+            code: "AUTH_REQUIRED",
+            message: "未登录",
+            action: "ASK_USER_LOGIN",
+          });
+        let areas = await fetchLibrarySeats({
+          fetch: (u, i) => helper.fetchWithSession(u, i),
+          fingerPrint: s.fingerPrint,
+          fingerGenPrint: s.fingerGenPrint,
+          fingerGenPrint3: s.fingerGenPrint3,
+          find: opts.find,
+        });
+        if (opts.available) areas = areas.filter((a) => a.open && a.available > 0);
+        areas.sort((a, b) => b.available - a.available);
+        emitSuccess(
+          areas,
+          { command: "life.library.seats", json: g.json, fields: g.fields, limit: g.limit },
+          (d) =>
+            d.length === 0
+              ? "没有符合条件的区域。"
+              : d
+                  .map(
+                    (a) =>
+                      `  ${a.library} ${a.floor} ${a.area}: 空 ${String(a.available)} / ${String(a.total)}` +
+                      (a.open ? "" : "（未开放）"),
+                  )
+                  .join("\n"),
         );
       } catch (err) {
         emitError(err, g.json);

@@ -161,7 +161,8 @@ export async function roamWithCheckSingle(params: {
         /https:\/\/info\.tsinghua\.edu\.cn\/f\/j_spring_security_thauth_roaming_entry\?[^'"\s]+/.exec(
           checkHtml,
         )?.[0] ??
-        /https:\/\/(?:card|m\.myhome)\.tsinghua\.edu\.cn\/[^'"\s]*ticket=[^'"\s]+/.exec(
+        // 其它校内系统（card / m.myhome / seat.lib …）：任意 *.tsinghua.edu.cn 且带 ticket=，http 或 https
+        /https?:\/\/[a-z0-9.-]+\.tsinghua\.edu\.cn\/[^'"\s<>]*ticket=[^'"\s<>]+/i.exec(
           checkHtml,
         )?.[0] ??
         /['"]https:\/\/oauth[^'"]+ticket=[^'"]+['"]/.exec(checkHtml)?.[0]?.slice(1, -1);

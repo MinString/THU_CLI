@@ -4,6 +4,7 @@ import {
   fetchCardBalance,
   fetchCardTransactions,
   fetchEleBalance,
+  fetchLibrarySeats,
   fetchElePayRecords,
   fetchJieliBuildings,
   fetchJieliDevices,
@@ -51,6 +52,12 @@ export class LifeTools {
       total_yuan: Number(items.reduce((a, b) => a + (b.amount_yuan ?? 0), 0).toFixed(2)),
       items,
     };
+  }
+
+  async librarySeats(opts: { find?: string | undefined; available?: boolean | undefined }) {
+    let areas = await fetchLibrarySeats({ ...(await sessionFetch()), find: opts.find });
+    if (opts.available) areas = areas.filter((a) => a.open && a.available > 0);
+    return areas.sort((a, b) => b.available - a.available);
   }
 
   async washer(opts: { find?: string | undefined; available?: boolean | undefined }) {

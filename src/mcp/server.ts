@@ -353,6 +353,26 @@ export function createServer(): McpServer {
   );
 
   server.registerTool(
+    "thu_life_library_seats",
+    {
+      title: "图书馆剩余座位",
+      description:
+        "各馆各楼层各区域的剩余座位数（实时）。find 按馆名过滤，available 只看有空位的。",
+      inputSchema: {
+        find: z.string().optional().describe("馆名关键词，如 北馆"),
+        available: z.boolean().optional(),
+      },
+    },
+    async ({ find, available }) => {
+      try {
+        return jsonResult(await life.librarySeats({ find, available }));
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
     "thu_life_washer",
     {
       title: "洗衣机状态",
