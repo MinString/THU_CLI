@@ -12,7 +12,7 @@ import {
 } from "../../core/auth/session-store.js";
 import { clearPasskey } from "../../core/auth/passkey.js";
 import { clearCache } from "../../core/cache.js";
-import { isNetworkError } from "../../core/network.js";
+import { collectAuthStatus } from "../../core/auth/status.js";
 import {
   createLearnHelperFromSession,
   enrollPasskeyAfterLogin,
@@ -252,32 +252,23 @@ export function registerAuthCommands(program: Command): void {
           return;
         }
 
-        // 区分「会话过期」与「网络不通」——后者不该引导用户去重新登录
-        let learnStatus: "valid" | "expired" | "unreachable" = "valid";
-        try {
-          const { helper } = await createLearnHelperFromSession();
-          await helper.getSemesterIdList();
-          await persistLearnJar(session, helper);
-        } catch (probeErr) {
-          learnStatus = isNetworkError(probeErr) ? "unreachable" : "expired";
-        }
-
-        emitSuccess(
-          {
-            authenticated: learnStatus === "valid",
-            username: session.username ? maskUser(session.username) : null,
-            updated_at: session.updatedAt,
-            learn: learnStatus,
-          },
-          { command: "auth.status", json: globalOpts.json },
-          (d) =>
-            `会话状态: learn=${d.learn} (用户: ${d.username ?? "unknown"})` +
-            (d.learn === "expired"
-              ? "\n会话已过期，请运行 `thu auth login --passkey`（或 `thu auth login`）。"
-              : d.learn === "unreachable"
-                ? "\n无法连接网络学堂（网络问题，非会话过期）。"
-                : ""),
-        );
+        const st = await collectAuthStatus();
+        emitSuccess(st, { command: "auth.status", json: globalOpts.json }, (d) => {
+          const lines = [
+            `会话状态: learn=${d.learn} id=${d.id} (用户: ${d.username ?? "unknown"})`,
+          ];
+          if (d.learn === "expired" || d.id === "expired") {
+            lines.push(
+              d.learn === "valid"
+                ? "统一身份认证已过期：网络学堂还能用，教务/校园卡/电费/图书馆需要重新登录。"
+                : "会话已过期。",
+            );
+            lines.push("请运行 `thu auth login --passkey`（或 `thu auth login`）。");
+          } else if (d.learn === "unreachable" || d.id === "unreachable") {
+            lines.push("连不上学校服务器（网络问题，不是会话过期）。");
+          }
+          return lines.join("\n");
+        });
       } catch (err) {
         emitError(err, globalOpts.json);
       }

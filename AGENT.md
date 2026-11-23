@@ -34,7 +34,10 @@
   非 TTY 调 `auth login` 会立刻返回 exit 3。
 - 一次登录后约 **2 小时**内，教务 / 校园卡 / 电费都通过信任设备通道免密漫游；
   过期后相关命令返回 exit 3。
-- 先用 `thu auth status` 探活：`learn` 字段为 `valid` / `expired` / `unreachable`（网络问题，**不是**过期，别叫人去重新登录）。
+- 先用 `thu auth status` 探活，看两个字段（取值 `valid` / `expired` / `unreachable`）：
+  - `learn`：网络学堂会话，`learn` 系列命令用
+  - `id`：统一身份认证会话（约 2 小时），教务 / 校园卡 / 电费 / 图书馆都靠它。**`learn` 有效时 `id` 可能已经过期**
+  - `unreachable` 是网络问题，**不是**过期，别叫人去重新登录；`authenticated` 只有两者都 `valid` 才为 `true`
 - 不需要登录：`life washer`、`net status`、`net probe`。
 - 网络环境：`network_mode`（`auto` 默认 / `campus` / `webvpn`）。`auto` 会用 2 秒超时探测能否直连校内服务
   （「能」缓存 5 分钟，「不能」缓存 30 秒）。网络层失败时：连不上校内 → exit 4；校内通但该服务挂了 → exit 6（可重试）。

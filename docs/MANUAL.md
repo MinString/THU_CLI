@@ -58,11 +58,14 @@ thu auth passkey delete       # 删除本机文件（学校侧凭据需到 id �
 ### `thu auth status` / `refresh` / `logout`
 
 ```bash
-thu auth status               # learn: valid | expired | unreachable(网络问题) | missing
+thu auth status               # learn / id 两层会话：valid | expired | unreachable(网络问题) | missing
 thu auth status --local-only  # 只看本地文件，不联网
 thu auth refresh              # 用信任设备通道静默续期教务漫游
 thu auth logout               # 清除本地会话
 ```
+
+`learn` 是网络学堂会话；`id` 是统一身份认证会话（约 2 小时），教务、校园卡、电费、图书馆都靠它免密漫游。
+两者寿命不同：网络学堂还能用时，`id` 可能已经过期，这时那几类命令会返回 exit 3，需要重新登录。
 
 ## 网络学堂（learn）
 
