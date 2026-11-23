@@ -39,6 +39,7 @@
   - `id`：统一身份认证会话（约 2 小时），教务 / 校园卡 / 电费 / 图书馆都靠它。**`learn` 有效时 `id` 可能已经过期**
   - `unreachable` 是网络问题，**不是**过期，别叫人去重新登录；`authenticated` 只有两者都 `valid` 才为 `true`
 - 不需要登录：`life washer`、`net status`、`net probe`。
+- 到期提醒：`thu brief` 的 `library.urgent` 列出 7 天内到期或已逾期的书；单独查用 `life library loans --due-within N`。
 - 网络环境：`network_mode`（`auto` 默认 / `campus` / `webvpn`）。`auto` 会用 2 秒超时探测能否直连校内服务
   （「能」缓存 5 分钟，「不能」缓存 30 秒）。网络层失败时：连不上校内 → exit 4；校内通但该服务挂了 → exit 6（可重试）。
   `thu net probe` 查看当前判断。
@@ -75,6 +76,9 @@ thu life card tx --days 7 --limit 20        # summary 基于全部流水，limit
 thu life elec balance                       # 含 low（低电量告警）
 thu life elec history                       # 电费充值明细 + 合计
 thu life library seats --find 北馆 --available   # 图书馆剩余座位（实时）
+thu life library loans [--due-within 7]          # 在借书籍：days_left / overdue / renewable
+thu life library loans --history                 # 借阅历史
+thu life library bookings                        # 我的座位预约记录
 thu life washer status --find 紫荆6 --available   # 免登录
 
 # 校园网（写操作带护栏）
@@ -95,7 +99,7 @@ thu config set washer_find 紫荆6
 thu mcp serve     # stdio
 ```
 
-19 个只读工具，与 CLI 共享同一套 adapter：
+21 个只读工具，与 CLI 共享同一套 adapter：
 
 | 工具                                                                                           | 参数                                                  |
 | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
@@ -111,6 +115,8 @@ thu mcp serve     # stdio
 | `thu_life_elec_balance`                                                                        | —                                                     |
 | `thu_life_elec_history`                                                                        | —                                                     |
 | `thu_life_library_seats`                                                                       | `find?`、`available?`                                 |
+| `thu_life_library_loans`                                                                       | `history?`、`due_within?`                             |
+| `thu_life_library_bookings`                                                                    | —                                                     |
 | `thu_life_washer`                                                                              | `find?`、`available?`                                 |
 | `thu_net_status`                                                                               | —                                                     |
 
@@ -118,8 +124,8 @@ thu mcp serve     # stdio
 
 ## 6. 尚未提供（不要依赖）
 
-| 功能                      | 状态                                                                          |
-| ------------------------- | ----------------------------------------------------------------------------- |
-| 图书馆在借书籍 / 到期提醒 | 未接入（只做了座位：`life library seats`）                                    |
-| 其它命令走 WebVPN         | 校外时只有课表会自动改走 WebVPN；成绩/空教室/校园卡/电费在校外会直接报 exit 4 |
-| 校园卡写操作              | 挂失 / 充值 / 改限额均不提供                                                  |
+| 功能                  | 状态                                                                          |
+| --------------------- | ----------------------------------------------------------------------------- |
+| 图书馆续借 / 预约座位 | 写操作，未接入（只读：`library loans` 会标出 `renewable`）                    |
+| 其它命令走 WebVPN     | 校外时只有课表会自动改走 WebVPN；成绩/空教室/校园卡/电费在校外会直接报 exit 4 |
+| 校园卡写操作          | 挂失 / 充值 / 改限额均不提供                                                  |

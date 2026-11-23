@@ -3,6 +3,8 @@ import { createLearnHelperFromSession } from "../../core/auth/helper-factory.js"
 import { LearnAdapter } from "../../core/adapters/learn.adapter.js";
 import { InfoAdapter } from "../../core/adapters/info.adapter.js";
 import { NetAdapter } from "../../core/adapters/net.adapter.js";
+import { fetchLibraryLoans } from "../../core/adapters/library.adapter.js";
+import { loadSession } from "../../core/auth/session-store.js";
 import {
   coursesOnWeekday,
   termPhaseOf,
@@ -37,6 +39,17 @@ export interface BriefData {
   } | null;
   unread_notices: number | null;
   network: { online: boolean; ip: string | null; total_human: string } | null;
+  /** 图书馆在借；urgent = 7 天内到期或已逾期 */
+  library: {
+    loans: number;
+    overdue: number;
+    urgent: {
+      title: string;
+      due_date: string | null;
+      days_left: number | null;
+      renewable: boolean;
+    }[];
+  } | null;
   errors: string[];
 }
 
@@ -55,16 +68,46 @@ export async function collectBrief(): Promise<BriefData> {
     homework: null,
     unread_notices: null,
     network: null,
+    library: null,
     errors,
   };
 
-  const [semesterRes, netRes] = await Promise.allSettled([
+  const [semesterRes, netRes, libRes] = await Promise.allSettled([
     (async () => {
       const { helper } = await createLearnHelperFromSession();
       return new InfoAdapter(helper).currentSemester();
     })(),
     new NetAdapter().status(),
+    (async () => {
+      const session = await loadSession();
+      if (!session) throw new Error("未登录");
+      const { helper } = await createLearnHelperFromSession();
+      return fetchLibraryLoans({
+        fetch: (u, i) => helper.fetchWithSession(u, i),
+        fingerPrint: session.fingerPrint,
+        fingerGenPrint: session.fingerGenPrint,
+        fingerGenPrint3: session.fingerGenPrint3,
+      });
+    })(),
   ]);
+
+  if (libRes.status === "fulfilled") {
+    const loans = libRes.value;
+    brief.library = {
+      loans: loans.length,
+      overdue: loans.filter((l) => l.overdue).length,
+      urgent: loans
+        .filter((l) => l.days_left !== null && l.days_left <= 7)
+        .map((l) => ({
+          title: l.title,
+          due_date: l.due_date,
+          days_left: l.days_left,
+          renewable: l.renewable,
+        })),
+    };
+  } else {
+    errors.push(`图书馆: ${describe(libRes.reason)}`);
+  }
 
   if (semesterRes.status === "fulfilled") {
     brief.semester = semesterRes.value;
@@ -171,6 +214,24 @@ export function formatBrief(b: BriefData): string {
   }
 
   if (b.unread_notices !== null) lines.push("", `未读公告: ${String(b.unread_notices)} 条`);
+
+  if (b.library) {
+    const lib = b.library;
+    lines.push(
+      "",
+      `图书馆: 在借 ${String(lib.loans)} 本` +
+        (lib.overdue ? `，⚠ 逾期 ${String(lib.overdue)} 本` : ""),
+    );
+    for (const u of lib.urgent) {
+      const when =
+        u.days_left === null
+          ? "?"
+          : u.days_left < 0
+            ? `已逾期 ${String(-u.days_left)} 天`
+            : `${String(u.days_left)} 天后到期`;
+      lines.push(`  ⚠ ${u.title}（${when}${u.renewable ? "，可续借" : ""}）`);
+    }
+  }
 
   if (b.network) {
     lines.push(

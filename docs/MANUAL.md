@@ -95,15 +95,17 @@ thu auth logout               # 清除本地会话
 
 ## 校园生活（life）
 
-| 命令                                             | 说明                                                         | 登录                 |
-| ------------------------------------------------ | ------------------------------------------------------------ | -------------------- |
-| `life washer buildings`                          | 62 栋楼列表（捷利接口）                                      | 不需要               |
-| `life washer status --find 紫荆6 --available`    | 设备状态（空闲/工作中+剩余分钟）                             | 不需要               |
-| `life elec balance`                              | 剩余电量/楼栋/房间/更新时间，`low` 为低电量告警              | 需要（家园链）       |
-| `life elec history [--max-pages 5]`              | 电费充值明细（时间/金额/同步状态/楼号）+ 合计                | 需要（家园链）       |
-| `life library seats [--find 北馆] [--available]` | 各馆各楼层各区域剩余座位（实时，不缓存）                     | 需要（座位系统漫游） |
-| `life card balance`                              | 余额/卡号/限额/有效期                                        | 需要（独立 CAS）     |
-| `life card tx --days 7 --limit 20`               | 流水（最新在前，自动翻页拉全量）+ 汇总；summary 基于全部流水 | 需要                 |
+| 命令                                              | 说明                                                                       | 登录                     |
+| ------------------------------------------------- | -------------------------------------------------------------------------- | ------------------------ |
+| `life washer buildings`                           | 62 栋楼列表（捷利接口）                                                    | 不需要                   |
+| `life washer status --find 紫荆6 --available`     | 设备状态（空闲/工作中+剩余分钟）                                           | 不需要                   |
+| `life elec balance`                               | 剩余电量/楼栋/房间/更新时间，`low` 为低电量告警                            | 需要（家园链）           |
+| `life elec history [--max-pages 5]`               | 电费充值明细（时间/金额/同步状态/楼号）+ 合计                              | 需要（家园链）           |
+| `life library seats [--find 北馆] [--available]`  | 各馆各楼层各区域剩余座位（实时，不缓存）                                   | 需要（座位系统漫游）     |
+| `life library loans [--due-within N] [--history]` | 在借书籍（按应还日期排序，含剩余天数/逾期/可否续借）；`--history` 借阅历史 | 需要（discover SAML 链） |
+| `life library bookings`                           | 我的座位预约记录（最新 20 条）                                             | 需要（座位系统用户态）   |
+| `life card balance`                               | 余额/卡号/限额/有效期                                                      | 需要（独立 CAS）         |
+| `life card tx --days 7 --limit 20`                | 流水（最新在前，自动翻页拉全量）+ 汇总；summary 基于全部流水               | 需要                     |
 
 ## 校园网（net）
 
@@ -162,11 +164,11 @@ thu webvpn status|login|url   # WebVPN OAuth 会话管理
 ## MCP Server
 
 ```bash
-thu mcp serve                 # stdio 模式，19 个只读工具
+thu mcp serve                 # stdio 模式，21 个只读工具
 ```
 
 工具清单：`thu_brief`、`thu_auth_status`、`thu_learn_courses/homework/notices/files/discussions/questionnaires`、
-`thu_info_semester/schedule/grades/classroom`、`thu_life_card_balance/card_tx/elec_balance/elec_history/library_seats/washer`、`thu_net_status`。
+`thu_info_semester/schedule/grades/classroom`、`thu_life_card_balance/card_tx/elec_balance/elec_history/library_seats/library_loans/library_bookings/washer`、`thu_net_status`。
 参数说明见 [AGENT.md](../AGENT.md)。写操作不通过 MCP 暴露。
 
 打包成 MCP 配置片段：`./scripts/package.sh --mcp`（生成 `dist/thu-cli.mcp.json`，里面的路径是本机绝对路径）。
@@ -232,11 +234,26 @@ thu mcp serve                 # stdio 模式，19 个只读工具
 - 余量页 `/weixin/weixin_student_electricity_search.aspx`：
   `…_lblele`=剩余度数、`_lbltime`、`_lbllouhao`、`_lblroom`
 
+## 图书馆借阅（discover.lib.tsinghua.edu.cn，Primo 后端）
+
+thu-info-app 没有这个功能，链路逆向自 discover 前端 JS：
+
+1. `GET /samlsp/redirectLogin?service=<discover>/transition?targetUrl=…` → 自动提交 `SAMLRequest` 表单到 `idp.tsinghua.edu.cn`（Shibboleth）
+2. idp 的「Loading Session Information」页：原样提交表单（`csrf_token`、`shib_idp_ls_*`、`_eventId_proceed`）
+3. 落到 id 表单 → checkSingle 免密 → `idp /Authn/External/info?ticket=` → 自动提交 `SAMLResponse` 到 discover `/samlsp/saml/SSO`
+4. 落到 `/transition?ticket=…` → `GET /tsinghuasearch/primo/samlTicket?ticket=` 返回用户信息，其中 **`jwt` 字段是用户级 JWT**
+   （`POST /primo/jwt` 给的是访客 JWT，查借阅会报「读者ID无效」）
+5. `POST /tsinghuasearch/primo/loans`，form `lang=zh_CN&offset=1&bulk=N&type=active|history`，
+   头 `PrimoAuthorization: Bearer <jwt>`，**还要带第 3 步留下的 discover 会话 cookie**（只带 JWT 会报 `code:-1 未登录`）
+6. 字段：`duedate`/`duehour`（YYYYMMDD / HHMM）、`loandate`、`returndate`（历史）、`renew`（Y/N）、`maxrenewdate`、`loanstatus`；
+   翻页看 `loans.showmore[0] === "Y"`
+
 ## 图书馆座位（seat.lib.tsinghua.edu.cn）
 
 - id 表单 hash `ef84f6d6…`，checkSingle 后跳 `http://seat.lib.tsinghua.edu.cn/?ticket=…`（注意是 http）
 - `api.php/areas/1/tree/1` 馆列表 → `api.php/areas/<馆id>` 楼层 → `api.php/areas/<楼层id>/date/<YYYY-MM-DD>` 区域；
   剩余 = `TotalCount - UnavailableSpace`；信封 `{status:1, msg, data:{list}}`
+- 预约记录要**用户态**：id 表单 `ef84f6d6…/0?/api/id_tsinghua_callback` → `/user/index/book`（HTML 表格，第一列复选框是注释掉的）
 
 ## 洗衣机（api.cleverschool.cn，免登录）
 
