@@ -74,6 +74,7 @@ thu life card balance
 thu life card tx --days 7 --limit 20        # summary 基于全部流水，limit 只截 items
 thu life elec balance                       # 含 low（低电量告警）
 thu life elec history                       # 电费充值明细 + 合计
+thu life library seats --find 北馆 --available   # 图书馆剩余座位（实时）
 thu life washer status --find 紫荆6 --available   # 免登录
 
 # 校园网（写操作带护栏）
@@ -94,7 +95,7 @@ thu config set washer_find 紫荆6
 thu mcp serve     # stdio
 ```
 
-18 个只读工具，与 CLI 共享同一套 adapter：
+19 个只读工具，与 CLI 共享同一套 adapter：
 
 | 工具                                                                                           | 参数                                                  |
 | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
@@ -109,6 +110,7 @@ thu mcp serve     # stdio
 | `thu_life_card_tx`                                                                             | `days?`、`limit?`                                     |
 | `thu_life_elec_balance`                                                                        | —                                                     |
 | `thu_life_elec_history`                                                                        | —                                                     |
+| `thu_life_library_seats`                                                                       | `find?`、`available?`                                 |
 | `thu_life_washer`                                                                              | `find?`、`available?`                                 |
 | `thu_net_status`                                                                               | —                                                     |
 
@@ -116,8 +118,8 @@ thu mcp serve     # stdio
 
 ## 6. 尚未提供（不要依赖）
 
-| 功能              | 状态                                                                          |
-| ----------------- | ----------------------------------------------------------------------------- |
-| `life library`    | 未接入                                                                        |
-| 其它命令走 WebVPN | 校外时只有课表会自动改走 WebVPN；成绩/空教室/校园卡/电费在校外会直接报 exit 4 |
-| 校园卡写操作      | 挂失 / 充值 / 改限额均不提供                                                  |
+| 功能                      | 状态                                                                          |
+| ------------------------- | ----------------------------------------------------------------------------- |
+| 图书馆在借书籍 / 到期提醒 | 未接入（只做了座位：`life library seats`）                                    |
+| 其它命令走 WebVPN         | 校外时只有课表会自动改走 WebVPN；成绩/空教室/校园卡/电费在校外会直接报 exit 4 |
+| 校园卡写操作              | 挂失 / 充值 / 改限额均不提供                                                  |
