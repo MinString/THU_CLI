@@ -1,3 +1,4 @@
+import { fetchLibraryLoans, fetchSeatBookings } from "../../core/adapters/library.adapter.js";
 import { createLearnHelperFromSession } from "../../core/auth/helper-factory.js";
 import { loadSession } from "../../core/auth/session-store.js";
 import {
@@ -58,6 +59,26 @@ export class LifeTools {
     let areas = await fetchLibrarySeats({ ...(await sessionFetch()), find: opts.find });
     if (opts.available) areas = areas.filter((a) => a.open && a.available > 0);
     return areas.sort((a, b) => b.available - a.available);
+  }
+
+  async libraryLoans(opts: { history?: boolean | undefined; due_within?: number | undefined }) {
+    let items = await fetchLibraryLoans({
+      ...(await sessionFetch()),
+      type: opts.history ? "history" : "active",
+    });
+    const n = opts.due_within;
+    if (n !== undefined) items = items.filter((x) => x.days_left !== null && x.days_left <= n);
+    return {
+      count: items.length,
+      overdue: items.filter((x) => x.overdue).length,
+      due_soon: items.filter((x) => x.days_left !== null && x.days_left >= 0 && x.days_left <= 3)
+        .length,
+      items,
+    };
+  }
+
+  async seatBookings() {
+    return fetchSeatBookings(await sessionFetch());
   }
 
   async washer(opts: { find?: string | undefined; available?: boolean | undefined }) {

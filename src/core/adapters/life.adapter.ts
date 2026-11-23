@@ -679,10 +679,11 @@ export function normalizeSeatAreas(
   return areas.map((a) => {
     const total = Number(a.TotalCount ?? 0);
     const unavailable = Number(a.UnavailableSpace ?? 0);
+    const tidy = (x: string): string => x.replace(/\s+/g, " ").trim();
     return {
-      library,
-      floor,
-      area: a.name,
+      library: tidy(library),
+      floor: tidy(floor),
+      area: tidy(a.name),
       total,
       available: Math.max(0, total - unavailable),
       open: a.isValid === 1,
@@ -719,14 +720,21 @@ export async function fetchLibrarySeats(
     });
   }
 
-  const out: LibrarySeatArea[] = [];
-  for (const lib of libs) {
-    const floors = ((await get(`/areas/${String(lib.id)}`)) as SeatNode).childArea ?? [];
-    for (const fl of floors.filter((f) => f.isValid === 1)) {
-      const areas =
-        ((await get(`/areas/${String(fl.id)}/date/${day}`)) as SeatNode).childArea ?? [];
-      out.push(...normalizeSeatAreas(lib.name, fl.name, areas));
-    }
-  }
-  return out;
+  // 馆内各楼层并发取（串行时全量约 8 秒）；结果按馆→楼层原顺序拼回
+  const perLib = await Promise.all(
+    libs.map(async (lib) => {
+      const floors = ((await get(`/areas/${String(lib.id)}`)) as SeatNode).childArea ?? [];
+      const perFloor = await Promise.all(
+        floors
+          .filter((f) => f.isValid === 1)
+          .map(async (fl) => {
+            const areas =
+              ((await get(`/areas/${String(fl.id)}/date/${day}`)) as SeatNode).childArea ?? [];
+            return normalizeSeatAreas(lib.name, fl.name, areas);
+          }),
+      );
+      return perFloor.flat();
+    }),
+  );
+  return perLib.flat();
 }

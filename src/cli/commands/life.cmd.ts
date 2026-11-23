@@ -9,6 +9,7 @@ import {
   fetchCardBalance,
   fetchCardTransactions,
 } from "../../core/adapters/life.adapter.js";
+import { fetchLibraryLoans, fetchSeatBookings } from "../../core/adapters/library.adapter.js";
 import { ThuError } from "../../core/errors.js";
 import { getConfigValue } from "../../core/config.js";
 import { emitError, emitSuccess } from "../output.js";
@@ -250,6 +251,111 @@ export function registerLifeCommands(program: Command): void {
                       `  ${a.library} ${a.floor} ${a.area}: 空 ${String(a.available)} / ${String(a.total)}` +
                       (a.open ? "" : "（未开放）"),
                   )
+                  .join("\n"),
+        );
+      } catch (err) {
+        emitError(err, g.json);
+      }
+    });
+
+  const librarySession = async () => {
+    const { helper } = await withFetch();
+    const s = await (await import("../../core/auth/session-store.js")).loadSession();
+    if (!s)
+      throw new ThuError({ code: "AUTH_REQUIRED", message: "未登录", action: "ASK_USER_LOGIN" });
+    return {
+      fetch: (u: string | URL | Request, i?: RequestInit) => helper.fetchWithSession(u, i),
+      fingerPrint: s.fingerPrint,
+      fingerGenPrint: s.fingerGenPrint,
+      fingerGenPrint3: s.fingerGenPrint3,
+    };
+  };
+
+  library
+    .command("loans")
+    .description("在借书籍与到期提醒（按应还日期排序）；--history 看借阅历史")
+    .option("--history", "借阅历史（已归还）")
+    .option("--due-within <days>", "只列 N 天内到期（含已逾期）的", undefined)
+    .action(async (opts: { history?: boolean; dueWithin?: string }, cmd) => {
+      const g = cmd.optsWithGlobals() as GlobalOpts;
+      try {
+        let dueWithin: number | undefined;
+        if (opts.dueWithin !== undefined) {
+          dueWithin = Number.parseInt(opts.dueWithin, 10);
+          if (!Number.isInteger(dueWithin) || dueWithin < 0 || dueWithin > 365) {
+            throw new ThuError({
+              code: "INVALID_ARGS",
+              message: "--due-within 必须是 0-365 的整数。",
+              action: "FIX_ARGS",
+            });
+          }
+        }
+        const type = opts.history ? "history" : "active";
+        let items = await fetchLibraryLoans({ ...(await librarySession()), type });
+        if (dueWithin !== undefined) {
+          const n = dueWithin;
+          items = items.filter((x) => x.days_left !== null && x.days_left <= n);
+        }
+        const overdue = items.filter((x) => x.overdue).length;
+        const dueSoon = items.filter(
+          (x) => x.days_left !== null && x.days_left >= 0 && x.days_left <= 3,
+        ).length;
+        emitSuccess(
+          {
+            type,
+            count: items.length,
+            overdue,
+            due_soon: dueSoon,
+            items: items.slice(0, g.limit ?? items.length),
+          },
+          { command: "life.library.loans", json: g.json, fields: g.fields },
+          (d) => {
+            if (d.count === 0)
+              return d.type === "history" ? "没有借阅历史。" : "当前没有在借书籍。";
+            const head =
+              d.type === "history"
+                ? `借阅历史 ${String(d.count)} 条:`
+                : `在借 ${String(d.count)} 本` +
+                  (d.overdue ? `，⚠️ 逾期 ${String(d.overdue)} 本` : "") +
+                  (d.due_soon ? `，3 天内到期 ${String(d.due_soon)} 本` : "") +
+                  ":";
+            return [
+              head,
+              ...d.items.map((x) =>
+                d.type === "history"
+                  ? `  ${x.title}  借 ${x.loan_date ?? "?"} 还 ${x.return_date ?? "?"}  ${x.library}`
+                  : `  ${x.title}\n    应还 ${x.due_date ?? "?"}` +
+                    (x.days_left === null
+                      ? ""
+                      : x.overdue
+                        ? `（已逾期 ${String(-x.days_left)} 天）`
+                        : `（还剩 ${String(x.days_left)} 天）`) +
+                    `  ${x.library} ${x.call_number}` +
+                    (x.renewable ? `  可续借至 ${x.max_renew_date ?? "?"}` : "  不可续借"),
+              ),
+            ].join("\n");
+          },
+        );
+      } catch (err) {
+        emitError(err, g.json);
+      }
+    });
+
+  library
+    .command("bookings")
+    .description("我的座位预约记录（最新在前）")
+    .action(async (_opts, cmd) => {
+      const g = cmd.optsWithGlobals() as GlobalOpts;
+      try {
+        const items = await fetchSeatBookings(await librarySession());
+        emitSuccess(
+          items,
+          { command: "life.library.bookings", json: g.json, fields: g.fields, limit: g.limit },
+          (d) =>
+            d.length === 0
+              ? "没有座位预约记录。"
+              : d
+                  .map((b) => `  ${b.start} ~ ${b.end.slice(11)}  ${b.space}  ${b.status}`)
                   .join("\n"),
         );
       } catch (err) {

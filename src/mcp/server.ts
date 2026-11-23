@@ -373,6 +373,42 @@ export function createServer(): McpServer {
   );
 
   server.registerTool(
+    "thu_life_library_loans",
+    {
+      title: "图书馆在借书籍 / 到期提醒",
+      description:
+        "在借书籍（按应还日期排序，含 days_left、overdue、renewable）与逾期/3 天内到期计数；history=true 看借阅历史；due_within 只看 N 天内到期的。",
+      inputSchema: {
+        history: z.boolean().optional(),
+        due_within: z.number().int().min(0).max(365).optional(),
+      },
+    },
+    async ({ history, due_within }) => {
+      try {
+        return jsonResult(await life.libraryLoans({ history, due_within }));
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "thu_life_library_bookings",
+    {
+      title: "图书馆座位预约记录",
+      description: "我的座位预约记录（预约号、空间、起止时间、状态），最新在前。",
+      inputSchema: {},
+    },
+    async () => {
+      try {
+        return jsonResult(await life.seatBookings());
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
     "thu_life_washer",
     {
       title: "洗衣机状态",

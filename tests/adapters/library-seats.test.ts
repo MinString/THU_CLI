@@ -75,3 +75,22 @@ describe("roamWithCheckSingle 识别任意校内系统的 ticket 跳转", () => 
     expect(calls.some((c) => c.includes("seat.lib.tsinghua.edu.cn/?ticket=ST-1"))).toBe(true);
   });
 });
+
+describe("normalizeSeatAreas 清理空白", () => {
+  it("连续空白压成一个、首尾去掉（真实数据：'一层 '、'自动化技术、  计算机…'）", () => {
+    const [a] = normalizeSeatAreas(" 西馆 ", "一层 ", [
+      {
+        id: 1,
+        name: "自动化技术、  计算机科学图书借阅区  (西227)",
+        isValid: 1,
+        TotalCount: 1,
+        UnavailableSpace: 0,
+      },
+    ]);
+    expect(a).toMatchObject({
+      library: "西馆",
+      floor: "一层",
+      area: "自动化技术、 计算机科学图书借阅区 (西227)",
+    });
+  });
+});
