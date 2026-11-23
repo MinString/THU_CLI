@@ -6,8 +6,11 @@ import { runSmrzLogin } from "./smrz.js";
 import { enrollPasskey, loadPasskey, verifyPasskeyLogin } from "./passkey.js";
 import { establishWebVpnSession } from "./webvpn.js";
 import { clearCache } from "../cache.js";
+import type { CookieJar } from "thu-learn-lib";
 import {
   cloneJar,
+  loadSessionSync,
+  saveSessionSync,
   generateFingerPrint,
   loadSession,
   saveSession,
@@ -35,7 +38,94 @@ export async function createLearnHelperFromSession(opts?: StateDirOptions): Prom
   }
 
   const helper = new Learn2018Helper({ cookieJar: cloneJar(session.learnJar) });
+  trackJar(helper, session, opts);
   return { helper, session };
+}
+
+// ---------- cookie 回写 ----------
+//
+// 上游会在请求中轮换 cookie（learn JSESSIONID、id 会话、XSRF-TOKEN）。以前只有 `auth status`
+// 回写，其它命令拿到的新 cookie 全被丢弃，下次进程又用旧 cookie → 会话很快「过期」。
+// 现在：记录每个 helper 的初始快照，退出（或 MCP 每次工具调用结束）时把**变化的部分**
+// 合并进磁盘上最新的会话文件——不整份覆盖，避免并发进程互相踩。
+
+interface TrackedJar {
+  helper: Learn2018Helper;
+  snapshot: CookieJar;
+  username: string | undefined;
+  opts: StateDirOptions | undefined;
+}
+const tracked: TrackedJar[] = [];
+let exitHookInstalled = false;
+
+function trackJar(helper: Learn2018Helper, session: StoredSession, opts?: StateDirOptions): void {
+  tracked.push({ helper, snapshot: cloneJar(session.learnJar), username: session.username, opts });
+  if (!exitHookInstalled) {
+    exitHookInstalled = true;
+    process.on("exit", () => {
+      try {
+        flushTrackedJars();
+      } catch {
+        /* 退出阶段不能抛错 */
+      }
+    });
+  }
+}
+
+/** 计算 current 相对 snapshot 的改动（新增/修改的值，以及被删掉的名字）。 */
+export function diffJar(
+  snapshot: CookieJar,
+  current: CookieJar,
+): { set: CookieJar; removed: Record<string, string[]> } {
+  const set: CookieJar = {};
+  const removed: Record<string, string[]> = {};
+  for (const [host, cookies] of Object.entries(current)) {
+    for (const [name, value] of Object.entries(cookies)) {
+      if (snapshot[host]?.[name] !== value) (set[host] ??= {})[name] = value;
+    }
+  }
+  for (const [host, cookies] of Object.entries(snapshot)) {
+    for (const name of Object.keys(cookies)) {
+      if (current[host]?.[name] === undefined) (removed[host] ??= []).push(name);
+    }
+  }
+  return { set, removed };
+}
+
+/** 把改动合并到 base（原地修改）；返回是否真的有变化。 */
+export function applyJarDiff(base: CookieJar, diff: ReturnType<typeof diffJar>): boolean {
+  let changed = false;
+  for (const [host, cookies] of Object.entries(diff.set)) {
+    for (const [name, value] of Object.entries(cookies)) {
+      if (base[host]?.[name] !== value) {
+        (base[host] ??= {})[name] = value;
+        changed = true;
+      }
+    }
+  }
+  for (const [host, names] of Object.entries(diff.removed)) {
+    for (const name of names) {
+      if (base[host] && name in base[host]) {
+        // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+        delete base[host][name];
+        changed = true;
+      }
+    }
+  }
+  return changed;
+}
+
+/** 同步回写所有被跟踪 helper 的 cookie 改动（可在 process.on("exit") 中调用）。 */
+export function flushTrackedJars(): void {
+  const items = tracked.splice(0);
+  for (const t of items) {
+    const latest = loadSessionSync(t.opts);
+    // 已 logout，或期间换了账号 → 这些 cookie 不再属于当前会话，丢弃
+    if (!latest || latest.username !== t.username) continue;
+    const diff = diffJar(t.snapshot, t.helper.getCookieJar());
+    if (!applyJarDiff(latest.learnJar, diff)) continue;
+    saveSessionSync({ ...latest, updatedAt: new Date().toISOString() }, t.opts);
+  }
 }
 
 /** helper 的 jar 是活引用，业务请求结束后用它回写持久化会话。 */

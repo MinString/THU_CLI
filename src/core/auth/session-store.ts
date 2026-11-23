@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -98,4 +99,24 @@ export async function assertSessionFileMode(opts?: StateDirOptions): Promise<voi
       hint: "请运行 `thu auth logout` 后重新登录以修复权限。",
     });
   }
+}
+
+/** 同步读取（退出钩子用）；不存在或损坏返回 null，不抛错。 */
+export function loadSessionSync(opts?: StateDirOptions): StoredSession | null {
+  try {
+    return JSON.parse(fsSync.readFileSync(getSessionFilePath(opts), "utf-8")) as StoredSession;
+  } catch {
+    return null;
+  }
+}
+
+/** 同步原子写（退出钩子用），权限 0600。 */
+export function saveSessionSync(session: StoredSession, opts?: StateDirOptions): void {
+  const dir = getStateDir(opts);
+  fsSync.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = getSessionFilePath(opts);
+  const tmpFile = `${file}.${String(process.pid)}.sync.tmp`;
+  fsSync.writeFileSync(tmpFile, JSON.stringify(session, null, 2), { mode: 0o600 });
+  fsSync.chmodSync(tmpFile, 0o600);
+  fsSync.renameSync(tmpFile, file);
 }

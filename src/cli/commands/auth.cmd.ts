@@ -463,7 +463,8 @@ async function loginWithRetry(opts: AuthLoginOptions): Promise<{
 
   for (;;) {
     try {
-      const user = username ?? (await promptText("学号/用户名: "));
+      const user = username ?? (await promptText("学号/用户名: ")).trim();
+      username = user; // 失败重试时作为默认值
       const password = await promptSecret("密码: ");
       const session = await loginLearnWithCredentials({
         username: user,
@@ -471,9 +472,11 @@ async function loginWithRetry(opts: AuthLoginOptions): Promise<{
         fingerPrint: opts.fingerPrint,
         twoFactorIO: createTerminalDoubleAuthIO(),
       });
+      // password 只在内存里交给后续的 WebVPN 建立，不落盘
       return {
         ...(session.username ? { username: session.username } : {}),
         fingerPrint: session.fingerPrint,
+        password,
       };
     } catch (err) {
       if (isUserCancel(err)) throw err;

@@ -8,6 +8,7 @@ import { NetTools } from "./tools/net.js";
 import { LifeTools } from "./tools/life.js";
 import { ThuError } from "../core/errors.js";
 import { classifyNetworkError } from "../core/network.js";
+import { flushTrackedJars } from "../core/auth/helper-factory.js";
 import { collectBrief } from "../cli/commands/brief.cmd.js";
 
 /**
@@ -16,12 +17,14 @@ import { collectBrief } from "../cli/commands/brief.cmd.js";
  */
 
 function jsonResult(payload: unknown) {
+  flushTrackedJars(); // 常驻进程：每次调用结束就回写上游轮换的 cookie
   return {
     content: [{ type: "text" as const, text: JSON.stringify(payload, null, 2) }],
   };
 }
 
 async function errorResult(err: unknown) {
+  flushTrackedJars();
   const classified = await classifyNetworkError(err).catch(() => null);
   const e = classified ?? err;
   const thuErr =
