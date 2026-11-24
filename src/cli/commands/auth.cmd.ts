@@ -223,7 +223,7 @@ export function registerAuthCommands(program: Command): void {
 
   auth
     .command("status")
-    .description("检查本地认证会话是否存在且网络学堂会话仍有效")
+    .description("检查本地会话：网络学堂（learn）与统一身份认证（id）两层是否仍有效")
     .option("--local-only", "仅检查本地文件，不发网络请求探活")
     .action(async (opts: AuthStatusOptions, cmd) => {
       const globalOpts = cmd.optsWithGlobals() as { json?: boolean };
@@ -231,7 +231,13 @@ export function registerAuthCommands(program: Command): void {
         const session = await loadSession();
         if (!session) {
           emitSuccess(
-            { authenticated: false, learn: "missing", updated_at: null },
+            {
+              authenticated: false,
+              username: null,
+              updated_at: null,
+              learn: "missing",
+              id: "missing",
+            },
             { command: "auth.status", json: globalOpts.json },
             () => "当前未登录。请运行 `thu auth login`。",
           );
@@ -245,6 +251,7 @@ export function registerAuthCommands(program: Command): void {
               username: session.username ? maskUser(session.username) : null,
               updated_at: session.updatedAt,
               learn: "unchecked",
+              id: "unchecked",
             },
             { command: "auth.status", json: globalOpts.json },
             (d) => `本地存在会话 (${maskUser(d.username)})，最后更新于 ${d.updated_at}。`,

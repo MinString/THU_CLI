@@ -49,8 +49,18 @@ export function cloneJar(jar: CookieJar): CookieJar {
 export async function loadSession(opts?: StateDirOptions): Promise<StoredSession | null> {
   try {
     const raw = await fs.readFile(getSessionFilePath(opts), "utf-8");
-    return JSON.parse(raw) as StoredSession;
+    const parsed: unknown = JSON.parse(raw);
+    if (!isStoredSession(parsed)) {
+      throw new ThuError({
+        code: "AUTH_REQUIRED",
+        message: "本地会话文件格式不对（可能被截断或手动改坏）。",
+        action: "ASK_USER_LOGIN",
+        hint: "请运行 `thu auth logout` 清掉它，再 `thu auth login` 重新登录。",
+      });
+    }
+    return parsed;
   } catch (err: unknown) {
+    if (err instanceof ThuError) throw err;
     if (
       err instanceof Error &&
       err.name === "Error" &&
@@ -66,6 +76,24 @@ export async function loadSession(opts?: StateDirOptions): Promise<StoredSession
       cause: err,
     });
   }
+}
+
+/** 最小结构校验：防止截断/手改的文件在深处变成难懂的 TypeError。 */
+export function isStoredSession(v: unknown): v is StoredSession {
+  if (typeof v !== "object" || v === null) return false;
+  const s = v as Record<string, unknown>;
+  if (s.version !== 1 || typeof s.fingerPrint !== "string" || s.fingerPrint === "") return false;
+  if (s.username !== undefined && typeof s.username !== "string") return false;
+  if (typeof s.updatedAt !== "string") return false;
+  const jar = s.learnJar;
+  if (typeof jar !== "object" || jar === null || Array.isArray(jar)) return false;
+  return Object.values(jar as Record<string, unknown>).every(
+    (c) =>
+      typeof c === "object" &&
+      c !== null &&
+      !Array.isArray(c) &&
+      Object.values(c as Record<string, unknown>).every((x) => typeof x === "string"),
+  );
 }
 
 export async function saveSession(session: StoredSession, opts?: StateDirOptions): Promise<void> {
@@ -104,7 +132,8 @@ export async function assertSessionFileMode(opts?: StateDirOptions): Promise<voi
 /** 同步读取（退出钩子用）；不存在或损坏返回 null，不抛错。 */
 export function loadSessionSync(opts?: StateDirOptions): StoredSession | null {
   try {
-    return JSON.parse(fsSync.readFileSync(getSessionFilePath(opts), "utf-8")) as StoredSession;
+    const parsed: unknown = JSON.parse(fsSync.readFileSync(getSessionFilePath(opts), "utf-8"));
+    return isStoredSession(parsed) ? parsed : null;
   } catch {
     return null;
   }

@@ -252,9 +252,11 @@ export async function loginLearnWithQrCode(params: {
   await helper.login();
   await helper.getSemesterIdList(); // 探活
 
+  // 扫码流程不经过用户名输入；id 会话的 TSINGHUAUSERID cookie 就是学号（实测 10 位数字，与密码登录的用户名一致）
+  const username = usernameFromJar(helper.getCookieJar()) ?? existing?.username;
   const session: StoredSession = {
     version: 1,
-    ...(existing?.username ? { username: existing.username } : {}),
+    ...(username ? { username } : {}),
     fingerPrint,
     fingerGenPrint,
     fingerGenPrint3,
@@ -264,6 +266,12 @@ export async function loginLearnWithQrCode(params: {
   clearCache(); // 新登录（可能换了账号）→ 旧缓存作废
   await saveSession(session, params.opts);
   return session;
+}
+
+/** 从 cookie jar 里取统一认证用户名（id.tsinghua.edu.cn 的 TSINGHUAUSERID）。 */
+export function usernameFromJar(jar: CookieJar): string | undefined {
+  const v = jar["id.tsinghua.edu.cn"]?.TSINGHUAUSERID?.trim();
+  return v && /^[A-Za-z0-9_.-]{4,32}$/.test(v) ? v : undefined;
 }
 
 /** Passkey 无密码登录（本机 passkey.json 必须已存在）。 */
