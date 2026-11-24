@@ -13,6 +13,7 @@ import {
   saveSessionSync,
   generateFingerPrint,
   loadSession,
+  loadSessionForLogin,
   saveSession,
   type StateDirOptions,
   type StoredSession,
@@ -162,7 +163,7 @@ export async function loginLearnWithCredentials(
   params: LoginCredentials,
   opts?: StateDirOptions,
 ): Promise<StoredSession> {
-  const existing = await loadSession(opts);
+  const existing = await loadSessionForLogin(opts);
   const fingerPrint = params.fingerPrint ?? existing?.fingerPrint ?? generateFingerPrint();
   const fingerGenPrint = params.fingerGenPrint ?? existing?.fingerGenPrint ?? generateFingerPrint();
   const fingerGenPrint3 =
@@ -218,7 +219,7 @@ export async function loginLearnWithQrCode(params: {
   io: QrLoginIo;
   opts?: StateDirOptions;
 }): Promise<StoredSession> {
-  const existing = await loadSession(params.opts);
+  const existing = await loadSessionForLogin(params.opts);
   const fingerPrint = existing?.fingerPrint ?? generateFingerPrint();
   const fingerGenPrint = existing?.fingerGenPrint ?? generateFingerPrint();
   const fingerGenPrint3 = existing?.fingerGenPrint3 ?? generateFingerPrint();
@@ -285,7 +286,7 @@ export async function loginLearnWithPasskey(opts?: StateDirOptions): Promise<Sto
       hint: "请先用密码（或扫码）登录一次，并在提示时选择开启 Passkey。",
     });
   }
-  const existing = await loadSession(opts);
+  const existing = await loadSessionForLogin(opts);
   const fingerPrint = existing?.fingerPrint ?? generateFingerPrint();
   const fingerGenPrint = existing?.fingerGenPrint ?? generateFingerPrint();
   const fingerGenPrint3 = existing?.fingerGenPrint3 ?? generateFingerPrint();

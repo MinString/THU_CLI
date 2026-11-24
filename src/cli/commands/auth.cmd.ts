@@ -7,6 +7,7 @@ import {
   generateFingerPrint,
   getSessionFilePath,
   loadSession,
+  loadSessionForLogin,
   loadPasskeyFile,
   saveSession,
 } from "../../core/auth/session-store.js";
@@ -419,7 +420,7 @@ async function loginWithCookieImport(
   json: boolean | undefined,
 ): Promise<void> {
   const cookies = parseCookieHeader(opts.cookie ?? "");
-  const existing = await loadSession();
+  const existing = await loadSessionForLogin();
   const username = opts.username ?? existing?.username;
 
   const session = {

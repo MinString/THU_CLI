@@ -72,7 +72,7 @@ export async function loadSession(opts?: StateDirOptions): Promise<StoredSession
       code: "AUTH_REQUIRED",
       message: "本地会话文件损坏或无权限读取。",
       action: "ASK_USER_LOGIN",
-      hint: "请提示用户在终端运行 `thu auth login` 重新建立本地会话。",
+      hint: "请运行 `thu auth logout` 清掉它，再 `thu auth login` 重新登录。",
       cause: err,
     });
   }
@@ -148,4 +148,15 @@ export function saveSessionSync(session: StoredSession, opts?: StateDirOptions):
   fsSync.writeFileSync(tmpFile, JSON.stringify(session, null, 2), { mode: 0o600 });
   fsSync.chmodSync(tmpFile, 0o600);
   fsSync.renameSync(tmpFile, file);
+}
+
+/**
+ * 登录流程专用：读旧会话只为复用 fingerPrint，文件损坏时当作没有（否则坏文件会把登录本身也挡住）。
+ */
+export async function loadSessionForLogin(opts?: StateDirOptions): Promise<StoredSession | null> {
+  try {
+    return await loadSession(opts);
+  } catch {
+    return null;
+  }
 }

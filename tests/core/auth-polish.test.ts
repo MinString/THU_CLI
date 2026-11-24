@@ -79,3 +79,13 @@ describe("会话文件结构校验", () => {
     await expect(loadSession(opts())).resolves.toBeNull();
   });
 });
+
+describe("坏的会话文件不挡登录", () => {
+  it("loadSessionForLogin 对损坏文件返回 null", async () => {
+    const { loadSessionForLogin } = await import("../../src/core/auth/session-store.js");
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), "thu-sess-"));
+    fs.writeFileSync(path.join(d, "sessions.json"), "{broken");
+    await expect(loadSessionForLogin({ stateDirOverride: d })).resolves.toBeNull();
+    fs.rmSync(d, { recursive: true, force: true });
+  });
+});
