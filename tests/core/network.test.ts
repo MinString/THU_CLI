@@ -5,7 +5,12 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 // setup.ts 默认 THU_NETWORK_MODE=campus；这里要测 auto 探测本身
 delete process.env.THU_NETWORK_MODE;
 import { ThuError } from "../../src/core/errors.js";
-import { classifyNetworkError, isNetworkError, probeCampus } from "../../src/core/network.js";
+import {
+  classifyNetworkError,
+  isNetworkError,
+  isOffCampusGatewayRedirect,
+  probeCampus,
+} from "../../src/core/network.js";
 import { saveConfig } from "../../src/core/config.js";
 
 const fetchFailed = () =>
@@ -29,7 +34,17 @@ describe("probeCampus / classifyNetworkError", () => {
   let okUrl = "";
   const dead = "http://127.0.0.1:9/"; // discard 端口，连接被拒
   beforeAll(async () => {
-    server = http.createServer((_q, r) => r.end("ok"));
+    server = http.createServer((q, r) => {
+      if (q.url === "/gateway") {
+        r.writeHead(307, {
+          location:
+            "https://oauth.tsinghua.edu.cn/lb-auth/lbredirect?scheme=https&host=zhjw.cic.tsinghua.edu.cn&port=443&uri=/",
+        });
+        r.end();
+        return;
+      }
+      r.end("ok");
+    });
     await new Promise<void>((res) => server.listen(0, "127.0.0.1", res));
     okUrl = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}/`;
   });
@@ -50,6 +65,23 @@ describe("probeCampus / classifyNetworkError", () => {
     expect(await probeCampus({ now: () => t })).toMatchObject({ on_campus: true, cached: true });
     t += 2 * 60_000;
     expect(await probeCampus({ now: () => t })).toMatchObject({ on_campus: false, cached: false });
+  });
+
+  it("被校外网关（lb-auth）挡回 → 不算在校内", async () => {
+    process.env.THU_CAMPUS_PROBE_URL = `${okUrl}gateway`;
+    expect((await probeCampus({ force: true })).on_campus).toBe(false);
+  });
+
+  it("isOffCampusGatewayRedirect 只认 lb-auth / WebVPN", () => {
+    expect(isOffCampusGatewayRedirect("https://oauth.tsinghua.edu.cn/lb-auth/lbredirect?x")).toBe(
+      true,
+    );
+    expect(isOffCampusGatewayRedirect("https://webvpn.tsinghua.edu.cn/https/77/")).toBe(true);
+    expect(isOffCampusGatewayRedirect("/portal3rd.do")).toBe(false);
+    expect(
+      isOffCampusGatewayRedirect("https://id.tsinghua.edu.cn/do/off/ui/auth/login/form/x"),
+    ).toBe(false);
+    expect(isOffCampusGatewayRedirect(null)).toBe(false);
   });
 
   it("不可达的结果只缓存 30 秒（网络恢复后很快回到直连）", async () => {

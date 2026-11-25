@@ -1,7 +1,14 @@
 import type { Command } from "commander";
 import { loadSession } from "../../core/auth/session-store.js";
-import { tryEstablishWebVpn } from "../../core/auth/helper-factory.js";
-import { toWebVpnUrl, fetchScheduleViaWebVpn, probeWebVpnSession } from "../../core/auth/webvpn.js";
+import { persistLearnJar, tryEstablishWebVpn } from "../../core/auth/helper-factory.js";
+import {
+  ensureWebVpnSession,
+  fetchScheduleViaWebVpn,
+  fromWebVpnUrl,
+  probeWebVpnSession,
+  toWebVpnUrl,
+} from "../../core/auth/webvpn.js";
+import { InfoAdapter } from "../../core/adapters/info.adapter.js";
 import { Learn2018Helper } from "thu-learn-lib";
 import { ThuError } from "../../core/errors.js";
 import { emitError, emitSuccess } from "../output.js";
@@ -39,24 +46,14 @@ export function registerWebVpnCommands(program: Command): void {
     });
 
   wv.command("login")
-    .description("用账号密码建立 WebVPN 会话（OAuth）")
+    .description("建立 WebVPN 会话：信任设备时免密（checkSingle），否则输入密码（OAuth）")
     .option("-u, --username <id>", "学号")
-    .action(async (opts: { username?: string }, cmd) => {
+    .option("--password", "跳过免密尝试，直接用密码登录")
+    .action(async (opts: { username?: string; password?: boolean }, cmd) => {
       const g = cmd.optsWithGlobals() as { json?: boolean };
       try {
-        if (!process.stdin.isTTY) {
-          throw new ThuError({
-            code: "AUTH_REQUIRED",
-            message: "`thu webvpn login` 需要交互式终端。",
-            action: "ASK_USER_LOGIN",
-            hint: "请由用户手动执行。",
-          });
-        }
         const session = await loadSession();
-        const username = opts.username ?? session?.username ?? (await promptText("学号/用户名: "));
-        const password = await promptSecret("密码: ");
-        const fingerPrint = session?.fingerPrint;
-        if (!fingerPrint) {
+        if (!session?.fingerPrint) {
           throw new ThuError({
             code: "AUTH_REQUIRED",
             message: "请先 `thu auth login` 建立本机会话（需要 fingerPrint）。",
@@ -64,14 +61,53 @@ export function registerWebVpnCommands(program: Command): void {
             hint: "WebVPN 复用登录时的设备指纹。",
           });
         }
-        const result = await tryEstablishWebVpn({ username, password, fingerPrint });
-        if (!result.ok) {
-          throw new ThuError({
-            code: "UPSTREAM_TIMEOUT",
-            message: `WebVPN 会话未建立: ${result.reason ?? "未知原因"}`,
-            action: "RETRY_LATER",
-            hint: "请检查密码与网络后重试。",
+
+        // 1. 免密：本机已被信任时，WebVPN 的 OAuth 走 checkSingle 就够了（Passkey / 扫码用户也适用）
+        let method: "trusted_device" | "password" = "trusted_device";
+        let silentError: unknown = null;
+        if (!opts.password) {
+          const helper = new Learn2018Helper({ cookieJar: structuredClone(session.learnJar) });
+          try {
+            await ensureWebVpnSession({
+              fetch: (u, i) => helper.fetchWithSession(u, i),
+              device: session,
+            });
+            await persistLearnJar(session, helper);
+          } catch (err) {
+            // 只有「设备未被信任、落到密码表单」才值得改用密码；网络类问题输密码也没用
+            if (!(err instanceof ThuError && err.code.startsWith("AUTH"))) throw err;
+            silentError = err;
+          }
+        }
+
+        // 2. 密码：设备未被信任（或指定了 --password）
+        if (opts.password || silentError) {
+          method = "password";
+          if (!process.stdin.isTTY) {
+            throw new ThuError({
+              code: "AUTH_REQUIRED",
+              message: "免密建立 WebVPN 失败，需要在交互式终端输入密码（`thu webvpn login`）。",
+              action: "ASK_USER_LOGIN",
+              hint: "请由用户手动执行；先 `thu auth login` 信任本设备，之后可免密。",
+            });
+          }
+          const username = opts.username ?? session.username ?? (await promptText("学号/用户名: "));
+          const password = await promptSecret("密码: ");
+          const result = await tryEstablishWebVpn({
+            username,
+            password,
+            fingerPrint: session.fingerPrint,
+            fingerGenPrint: session.fingerGenPrint,
+            fingerGenPrint3: session.fingerGenPrint3,
           });
+          if (!result.ok) {
+            throw new ThuError({
+              code: "UPSTREAM_TIMEOUT",
+              message: `WebVPN 会话未建立: ${result.reason ?? "未知原因"}`,
+              action: "RETRY_LATER",
+              hint: "请检查密码与网络后重试。",
+            });
+          }
         }
 
         // 整条链验证：漫游到教务抓一页课表（有数据 = 教务会话也建立成功）
@@ -80,10 +116,12 @@ export function registerWebVpnCommands(program: Command): void {
         if (after) {
           try {
             const helper = new Learn2018Helper({ cookieJar: structuredClone(after.learnJar) });
+            const range = await new InfoAdapter(helper).scheduleRange();
             const text = await fetchScheduleViaWebVpn({
+              device: after,
               fetch: (u, i) => helper.fetchWithSession(u, i),
-              semesterStart: "20260901",
-              semesterEnd: "20270301",
+              semesterStart: range.start,
+              semesterEnd: range.end,
             });
             scheduleOk = text.trim().startsWith("m(") && text.includes("nq");
           } catch {
@@ -92,7 +130,7 @@ export function registerWebVpnCommands(program: Command): void {
         }
 
         emitSuccess(
-          { established: true, schedule_verified: scheduleOk },
+          { established: true, method, schedule_verified: scheduleOk },
           { command: "webvpn.login", json: g.json },
           () =>
             scheduleOk
@@ -105,13 +143,23 @@ export function registerWebVpnCommands(program: Command): void {
     });
 
   wv.command("url")
-    .description("把校内 URL 转成 WebVPN 反代地址")
-    .argument("<url>", "校内地址，如 https://zhjw.cic.tsinghua.edu.cn/...")
+    .description("校内 URL ⇄ WebVPN 反代地址（传入反代地址则还原成原始地址）")
+    .argument("<url>", "校内地址（如 https://zhjw.cic.tsinghua.edu.cn/...）或 webvpn 反代地址")
     .action((url: string, _o, cmd) => {
       const g = cmd.optsWithGlobals() as { json?: boolean };
       try {
-        const converted = toWebVpnUrl(url);
-        emitSuccess({ url: converted }, { command: "webvpn.url", json: g.json }, (d) => d.url);
+        const original = url.includes("webvpn.tsinghua.edu.cn") ? fromWebVpnUrl(url) : null;
+        if (url.includes("webvpn.tsinghua.edu.cn") && !original) {
+          throw new ThuError({
+            code: "INVALID_ARGS",
+            message: `无法解析的 WebVPN 地址: ${url}`,
+            action: "FIX_ARGS",
+          });
+        }
+        const data = original
+          ? { url: original, direction: "from_webvpn" as const }
+          : { url: toWebVpnUrl(url), direction: "to_webvpn" as const };
+        emitSuccess(data, { command: "webvpn.url", json: g.json }, (d) => d.url);
       } catch (err) {
         emitError(err, g.json);
       }

@@ -30,6 +30,8 @@ export async function promptSecret(question: string): Promise<string> {
 
     const onData = (buf: Buffer) => {
       const str = buf.toString("utf-8");
+      // 方向键等转义序列不算输入（否则会被当成密码字符、还会多打出 *）
+      if (str.startsWith("\u001b")) return;
       for (const ch of str) {
         if (ch === "\r" || ch === "\n") {
           cleanup();
@@ -43,10 +45,16 @@ export async function promptSecret(question: string): Promise<string> {
           reject(new Error("用户取消登录"));
           return;
         }
+        // 每个字符回显一个 *，退格时擦掉一个（不泄露内容，但能看到输了几位）
         if (ch === "\u007f" || ch === "\b") {
-          chars.pop();
-        } else {
+          if (chars.pop() !== undefined) output.write("\b \b");
+        } else if (ch === "\u0015") {
+          // Ctrl+U：清空整行
+          output.write("\b \b".repeat(chars.length));
+          chars.length = 0;
+        } else if (ch >= " ") {
           chars.push(ch);
+          output.write("*");
         }
       }
     };
