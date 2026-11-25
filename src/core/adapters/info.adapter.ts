@@ -165,10 +165,12 @@ export class InfoAdapter {
 
   private async fetchViaWebVpn(): Promise<string> {
     const range = await this.scheduleRange();
+    const session = await loadSession();
     return fetchScheduleViaWebVpn({
       fetch: (u, i) => this.helper.fetchWithSession(u, i),
       semesterStart: range.start,
       semesterEnd: range.end,
+      device: session ?? undefined,
     });
   }
 
@@ -318,7 +320,10 @@ export class InfoAdapter {
     if (await isOffCampus()) {
       try {
         return parseReportHtml(
-          await fetchGradesHtmlViaWebVpn({ fetch: (u, i) => this.helper.fetchWithSession(u, i) }),
+          await fetchGradesHtmlViaWebVpn({
+            fetch: (u, i) => this.helper.fetchWithSession(u, i),
+            device: session,
+          }),
         );
       } catch (err) {
         if (err instanceof ThuError) throw err;

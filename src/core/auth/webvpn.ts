@@ -3,6 +3,7 @@ import { sm2 } from "sm-crypto";
 import * as cheerio from "cheerio";
 import type { Fetch } from "thu-learn-lib";
 import { ThuError } from "../errors.js";
+import { roamWithCheckSingle } from "./zhjw-roam.js";
 
 /**
  * WebVPN（webvpn.tsinghua.edu.cn）会话 + 校内系统漫游。
@@ -178,6 +179,56 @@ export async function establishWebVpnSession(params: {
   return { ticket, established: Boolean(ticket) };
 }
 
+/** 信任设备指纹（checkSingle 免密通道用）。 */
+export interface DeviceFingerprints {
+  fingerPrint: string;
+  fingerGenPrint?: string | undefined;
+  fingerGenPrint3?: string | undefined;
+}
+
+/** WebVPN 因出口 IP 变化踢掉了会话（`/login?logoutByIpChange=true`）。 */
+function ipChangedError(cause?: unknown): ThuError {
+  return new ThuError({
+    code: "NETWORK_OFF_CAMPUS",
+    cause,
+    message: cause
+      ? "WebVPN 会话建立后立即失效（多半是出口 IP 在请求之间变化）。"
+      : "WebVPN 检测到出口 IP 变化，会话被注销（logoutByIpChange）。",
+    action: "CHECK_NETWORK",
+    hint: "WebVPN 会话绑定 IP：请在网络稳定的环境下重试（关闭会切换出口的代理 / 多线路负载均衡）。",
+  });
+}
+
+/**
+ * 免密建立 WebVPN 会话：webvpn/login → oauth（client_id=WEBVPN）→ id checkSingle（信任设备）
+ * → oauth callback → webvpn/login?oauth_login=true&code=… → wengine_vpn_ticket 生效。
+ *
+ * 2026-11-25 校外实测：信任设备后这条链**不需要密码**，所以 Passkey / 扫码登录的用户
+ * 也能自动用上 WebVPN；只有设备未被信任（落到 i_user 表单）时才需要 `thu webvpn login` 输密码。
+ */
+export async function ensureWebVpnSession(params: {
+  fetch: Fetch;
+  device: DeviceFingerprints;
+}): Promise<void> {
+  let landed: { url: string };
+  try {
+    landed = await roamWithCheckSingle({
+      fetch: params.fetch,
+      ...params.device,
+      targetUrl: `${WEBVPN_HOST}/`,
+      isSolved: (url) =>
+        url.startsWith(`${WEBVPN_HOST}/`) &&
+        (url.includes("logoutByIpChange") || !/^\/login\b/.test(new URL(url).pathname)),
+    });
+  } catch (err) {
+    // 每轮 checkSingle 都成功、换到了 code，却又被打回登录页：会话一建立就失效。
+    // 实测这是出口 IP 在请求之间变化（WebVPN 会话绑定 IP）；AUTH_* 之类原样抛出
+    if (err instanceof ThuError && err.code === "UPSTREAM_TIMEOUT") throw ipChangedError(err);
+    throw err;
+  }
+  if (landed.url.includes("logoutByIpChange")) throw ipChangedError();
+}
+
 /**
  * 把校内 URL 转成 WebVPN 反代 URL：`/{scheme}[-{port}]/{hostKey}{path}{query}`。
  * 已经是 WebVPN 地址的原样返回。
@@ -243,38 +294,52 @@ export async function fetchScheduleViaWebVpn(params: {
   semesterStart: string; // YYYYMMDD
   semesterEnd: string;
   yyfwid?: string | undefined;
+  device?: DeviceFingerprints | undefined;
 }): Promise<string> {
   const { fetch } = params;
   const yyfwid = params.yyfwid ?? YYFWID_KB;
 
-  await roamZhjwViaWebVpn(fetch, yyfwid);
+  await roamZhjwViaWebVpn(fetch, yyfwid, params.device);
   return fetchJxrl(fetch, params.semesterStart, params.semesterEnd);
 }
 
-/** 在 WebVPN 反代内经 info 漫游建立 zhjw 会话。 */
-async function roamZhjwViaWebVpn(fetch: Fetch, yyfwid: string): Promise<void> {
-  // 1. info 漫游接口拿 roamingurl（JSON）
+/** 请求 info 漫游接口拿 roamingurl；会话无效（落到登录页等）返回 null。 */
+async function fetchRoamingUrl(fetch: Fetch, yyfwid: string): Promise<string | null> {
   const roamResp = await fetch(`${WEBVPN_ROAMING_URL}?yyfwid=${yyfwid}&machine=p`);
-  const roamText = await roamResp.text();
-  let roamingUrl: string | undefined;
+  if (roamResp.url.includes("logoutByIpChange")) throw ipChangedError();
   try {
-    const json = JSON.parse(roamText) as { object?: { roamingurl?: string } };
-    roamingUrl = json.object?.roamingurl?.replace(/&amp;/g, "&");
+    const json = JSON.parse(await roamResp.text()) as { object?: { roamingurl?: string } };
+    const url = json.object?.roamingurl?.replace(/&amp;/g, "&");
+    return url !== undefined && url !== "" ? url : null;
   } catch {
-    // 非 JSON（可能落在登录页）
+    return null; // 非 JSON（落在登录页）
+  }
+}
+
+/**
+ * 在 WebVPN 反代内经 info 漫游建立 zhjw 会话。
+ * 给了 device 时，WebVPN 会话失效会先免密重建一次再重试。
+ */
+export async function roamZhjwViaWebVpn(
+  fetch: Fetch,
+  yyfwid: string = YYFWID_KB,
+  device?: DeviceFingerprints,
+): Promise<void> {
+  let roamingUrl = await fetchRoamingUrl(fetch, yyfwid);
+  if (!roamingUrl && device) {
+    await ensureWebVpnSession({ fetch, device });
+    roamingUrl = await fetchRoamingUrl(fetch, yyfwid);
   }
   if (!roamingUrl) {
     throw new ThuError({
       code: "AUTH_REQUIRED",
       message: "WebVPN 会话无效或 info 漫游失败（未返回 roamingurl）。",
       action: "ASK_USER_LOGIN",
-      hint: "请重新运行 `thu webvpn login`。",
+      hint: "请运行 `thu webvpn login` 重新建立 WebVPN 会话。",
     });
   }
-
-  // roamingurl 可能是相对 info 域的完整 URL，转成反代 URL
-  const roamTarget = toWebVpnUrl(roamingUrl);
-  await fetch(roamTarget, { redirect: "follow" });
+  // roamingurl 可能是原始 info 地址，也可能已是（相对的）反代地址
+  await fetch(toWebVpnUrl(new URL(roamingUrl, WEBVPN_HOST).href), { redirect: "follow" });
 }
 
 async function fetchJxrl(
@@ -304,10 +369,13 @@ export const WEBVPN_REPORT_URL = `${WEBVPN_HOST}/http/${ZHJW_HOST_KEY}/cj.cjCjbA
  * 校外经 WebVPN 取成绩页（GBK HTML，返回解码后的文本，交给 parseReportHtml）。
  * 前提：`thu webvpn login` 建立过 WebVPN 会话（密码登录时会自动建立）。
  */
-export async function fetchGradesHtmlViaWebVpn(params: { fetch: Fetch }): Promise<string> {
+export async function fetchGradesHtmlViaWebVpn(params: {
+  fetch: Fetch;
+  device?: DeviceFingerprints | undefined;
+}): Promise<string> {
   const { fetch } = params;
   for (let attempt = 0; attempt < 2; attempt++) {
-    await roamZhjwViaWebVpn(fetch, YYFWID_KB);
+    await roamZhjwViaWebVpn(fetch, YYFWID_KB, params.device);
     const resp = await fetch(WEBVPN_REPORT_URL, { redirect: "follow" });
     const html = new TextDecoder("gbk").decode(Buffer.from(await resp.arrayBuffer()));
     if (html.includes("cellspacing") && !html.includes("登陆超时")) return html;
@@ -395,4 +463,19 @@ export function createWebVpnFetch(base: Fetch): Fetch {
     const resp = await base(input instanceof Request ? new Request(target, input) : target, init);
     return unproxyResponse(resp);
   };
+}
+
+/**
+ * 校外经 WebVPN 取空教室页（GBK HTML，解码后交给 parseClassroomHtml）。
+ * 链路与课表相同：info 漫游建立 zhjw 会话 → 反代内请求 pk.classroomctrl.do。
+ */
+export async function fetchClassroomHtmlViaWebVpn(params: {
+  fetch: Fetch;
+  device?: DeviceFingerprints | undefined;
+  /** 原始 zhjw 地址（含 GBK 编码的楼名）。 */
+  zhjwUrl: string;
+}): Promise<string> {
+  await roamZhjwViaWebVpn(params.fetch, YYFWID_KB, params.device);
+  const resp = await params.fetch(toWebVpnUrl(params.zhjwUrl), { redirect: "follow" });
+  return new TextDecoder("gbk").decode(Buffer.from(await resp.arrayBuffer()));
 }

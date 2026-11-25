@@ -142,16 +142,25 @@ thu net probe [--force]                 # 当前能否直连校内服务
 thu config set network_mode webvpn      # 在校外时
 ```
 
-- `auto`（默认）：2 秒超时探测教务服务器，「能连上」缓存 5 分钟、「连不上」缓存 30 秒
+- `auto`（默认）：2 秒超时探测教务服务器，「能连上」缓存 5 分钟、「连不上」缓存 30 秒。
+  校外访问教务会被 307 到 `oauth.tsinghua.edu.cn/lb-auth/…`（再转进 WebVPN），这种情况算「不在校内」
 - `campus`：认定在校内，不探测
 - `webvpn`：认定在校外
 
-在校外（`webvpn`，或 `auto` 判断连不上）时：
+在校外（`webvpn`，或 `auto` 判断连不上）时（2026-11-25 校外实测）：
 
-- `info schedule`、`info grades` 只走 WebVPN 通道（需要有效的 WebVPN 会话：密码登录会自动建立，
-  Passkey / 扫码登录不会，需另跑 `thu webvpn login`；`thu webvpn status` 会联网确认会话是否真的有效）
-- `life card`、`life elec`、`life library`、`info classroom` **只能在校园网内使用**，校外直接报
-  `NETWORK_OFF_CAMPUS`（exit 4），消息里会写明是哪个功能，不会再去发请求
+| 功能                                                  | 校外怎么走                                                   |
+| ----------------------------------------------------- | ------------------------------------------------------------ |
+| `info schedule` / `grades` / `classroom`              | 自动走 WebVPN（教务、info 校外只能经 WebVPN）                |
+| `life elec`、`life library`（座位 / 借阅 / 预约记录） | 直连即可，和校内一样                                         |
+| `life card`                                           | 直连（实测余额能查；接口偶发拒绝 `CORE70235`，报可重试错误） |
+
+WebVPN 会话**不再需要单独输密码**：本机是信任设备（`thu auth login` 时选过「信任此设备」）时，
+会话失效会自动经 checkSingle 免密重建，Passkey / 扫码登录的用户也一样。只有设备未被信任时，
+`thu webvpn login` 才会要求输入密码（`--password` 可直接走密码）。`thu webvpn status` 会联网确认会话是否真的有效。
+
+⚠️ WebVPN 会话**绑定出口 IP**：出口 IP 在请求之间变化（多线路负载均衡、某些代理 / 云主机）时会被
+注销（`logoutByIpChange`），这时报 `NETWORK_OFF_CAMPUS`（exit 4）并写明原因——换个出口稳定的网络即可，重新登录没用。
 
 其它网络失败按下表报错：
 
@@ -164,7 +173,7 @@ thu config set network_mode webvpn      # 在校外时
 
 ```bash
 thu brief                     # 今日课程 + 作业紧迫度 + 公告 + 校园网（Agent 首选）
-thu webvpn status|login|url   # WebVPN OAuth 会话管理
+thu webvpn status|login|url   # WebVPN 会话管理；url 可双向转换（传反代地址则还原）
 ```
 
 ## MCP Server
@@ -198,9 +207,14 @@ thu mcp serve                 # stdio 模式，21 个只读工具
 
 ### WebVPN（webvpn.tsinghua.edu.cn）
 
-- OAuth 2.0：`/login` → `oauth.tsinghua.edu.cn/thu-oauth/auth?client_id=WEBVPN` → id login → `wengine_vpn_ticket`
-- 反代 URL：`/{http|https}/<hostKey><path>`，hostKey 前缀 = `wrdvpnisthebest!` hex（`77726476706e69737468656265737421`）
-- hostKey 表（thu-info-app HOST_MAP）：zhjw=`eaff4b8b…`、info=`f9f94793…`、card=`f5f4408e…`、home=`fdee4993…`、id 反代=`f9f30f88…`
+- OAuth 2.0：`/login` → `oauth.tsinghua.edu.cn/thu-oauth/auth?client_id=WEBVPN` → id 表单
+  （信任设备时是 checkSingle，免密）→ `oauth…/callback?ticket=` → `/login?oauth_login=true&code=` → `wengine_vpn_ticket` 生效
+- 会话绑定出口 IP：IP 一变就被 302 到 `/login?logoutByIpChange=true`
+- 反代 URL：`/{http|https}[-端口]/<hostKey><path>`
+- hostKey = hex(IV) + hex(AES-128-CFB(域名))，key = IV = `wrdvpnisthebest!`（前缀即 `77726476706e69737468656265737421`），
+  任意校内域名可现算（`webVpnHostKey` / `decodeWebVpnHostKey`）。thu-info-app HOST_MAP 里 card、zhjwxk 两项是错的
+- 校外网关：zhjw / info / jxgl 直连会 307 到 `oauth.tsinghua.edu.cn/lb-auth/lbredirect`，再转进 WebVPN；
+  card、m.myhome、seat.lib、discover.lib 校外可直连
 
 ### 校内系统漫游（roamWithCheckSingle 通用链）
 

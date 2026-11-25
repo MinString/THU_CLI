@@ -12,6 +12,8 @@ import {
   fromWebVpnUrl,
   unproxyText,
   createWebVpnFetch,
+  ensureWebVpnSession,
+  roamZhjwViaWebVpn,
 } from "../../src/core/auth/webvpn.js";
 
 const LOGIN_HTML = `
@@ -442,5 +444,99 @@ describe("createWebVpnFetch", () => {
     );
     await f("https://example.com/x");
     expect(seen[1]).toBe("https://example.com/x");
+  });
+});
+
+/** 模拟 WebVPN 的 OAuth + checkSingle 链（只关心 URL 落点）。 */
+function vpnChain(opts: { ipChange?: boolean; neverSticks?: boolean } = {}) {
+  const state = { vpnOk: false, posts: 0, roams: 0 };
+  const CHECK_FORM = `<form action="/do/off/ui/auth/login/checkSingle" method="POST"></form>`;
+  const res = (body: string, url: string) => {
+    const r = new Response(body);
+    Object.defineProperty(r, "url", { value: url });
+    return r;
+  };
+  const fetch = async (input: string | URL | Request): Promise<Response> => {
+    const u = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (u.includes("/login/checkSingle")) {
+      state.posts++;
+      return res(
+        `<a href="https://oauth.tsinghua.edu.cn/thu-oauth/callback?sig=s&ticket=T">go</a>`,
+        u,
+      );
+    }
+    if (u.startsWith("https://oauth.tsinghua.edu.cn/thu-oauth/callback")) {
+      if (opts.ipChange)
+        return res("<title>清华大学WebVPN</title>", `${WEBVPN_HOST}/login?logoutByIpChange=true`);
+      if (opts.neverSticks)
+        return res(CHECK_FORM, "https://id.tsinghua.edu.cn/do/off/ui/auth/login/form/h/0");
+      state.vpnOk = true;
+      return res("<title>清华大学WebVPN</title>", `${WEBVPN_HOST}/`);
+    }
+    if (u === `${WEBVPN_HOST}/`) {
+      return state.vpnOk
+        ? res("<title>清华大学WebVPN</title>", u)
+        : res(
+            CHECK_FORM,
+            "https://id.tsinghua.edu.cn/do/off/ui/auth/login/form/h/0?/thu-oauth/callback",
+          );
+    }
+    if (u.startsWith(WEBVPN_ROAMING_URL)) {
+      state.roams++;
+      return state.vpnOk
+        ? res(
+            '{"object":{"roamingurl":"https://zhjw.cic.tsinghua.edu.cn/j_acegi_login.do?ticket=Z"}}',
+            u,
+          )
+        : res(CHECK_FORM, "https://id.tsinghua.edu.cn/do/off/ui/auth/login/form/h/0");
+    }
+    return res("", u);
+  };
+  return { fetch, state };
+}
+
+describe("ensureWebVpnSession（免密建立）", () => {
+  it("信任设备：checkSingle → oauth callback → WebVPN 首页，全程不要密码", async () => {
+    const { fetch, state } = vpnChain();
+    await ensureWebVpnSession({ fetch, device: { fingerPrint: "fp" } });
+    expect(state.vpnOk).toBe(true);
+    expect(state.posts).toBe(1);
+  });
+
+  it("logoutByIpChange → 明确报网络问题（exit 4），不报改版", async () => {
+    const { fetch } = vpnChain({ ipChange: true });
+    await expect(
+      ensureWebVpnSession({ fetch, device: { fingerPrint: "fp" } }),
+    ).rejects.toMatchObject({
+      code: "NETWORK_OFF_CAMPUS",
+      message: expect.stringContaining("IP") as unknown,
+    });
+  });
+});
+
+describe("ensureWebVpnSession（会话立即失效）", () => {
+  it("checkSingle 一直成功却总被打回登录页 → 报 IP 不稳定，而不是笼统的重试超时", async () => {
+    const { fetch, state } = vpnChain({ neverSticks: true });
+    await expect(
+      ensureWebVpnSession({ fetch, device: { fingerPrint: "fp" } }),
+    ).rejects.toMatchObject({
+      code: "NETWORK_OFF_CAMPUS",
+      message: expect.stringContaining("立即失效") as unknown,
+    });
+    expect(state.posts).toBeGreaterThan(1);
+  });
+});
+
+describe("roamZhjwViaWebVpn 自动恢复", () => {
+  it("给了 device：WebVPN 会话失效时先免密重建再漫游", async () => {
+    const { fetch, state } = vpnChain();
+    await roamZhjwViaWebVpn(fetch, undefined, { fingerPrint: "fp" });
+    expect(state.vpnOk).toBe(true);
+    expect(state.roams).toBe(2);
+  });
+
+  it("没给 device：保持原行为，报 AUTH_REQUIRED", async () => {
+    const { fetch } = vpnChain();
+    await expect(roamZhjwViaWebVpn(fetch)).rejects.toMatchObject({ code: "AUTH_REQUIRED" });
   });
 });
