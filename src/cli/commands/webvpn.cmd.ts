@@ -20,7 +20,7 @@ export function registerWebVpnCommands(program: Command): void {
   const wv = program.command("webvpn").description("WebVPN 校外访问（OAuth 会话）");
 
   wv.command("status")
-    .description("检查本地是否持有 WebVPN 会话")
+    .description("检查 WebVPN 会话是否有效（联网探活）")
     .action(async (_o, cmd) => {
       const g = cmd.optsWithGlobals() as { json?: boolean };
       try {

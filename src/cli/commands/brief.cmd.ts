@@ -248,7 +248,7 @@ export function formatBrief(b: BriefData): string {
 export function registerBriefCommand(program: Command): void {
   program
     .command("brief")
-    .description("今日简报：课程 + 作业紧迫度 + 公告 + 校园网（一次调用拿全）")
+    .description("今日简报：课程 + 作业紧迫度 + 公告 + 图书馆到期 + 校园网（一次调用拿全）")
     .action(async (_opts, cmd) => {
       const g = cmd.optsWithGlobals() as GlobalOpts;
       try {
