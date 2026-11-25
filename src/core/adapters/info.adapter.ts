@@ -3,8 +3,18 @@ import { TTL, withCache } from "../cache.js";
 import { isNetworkError, isOffCampus } from "../network.js";
 import type { Learn2018Helper } from "thu-learn-lib";
 import { loadSession } from "../auth/session-store.js";
-import { fetchGradesHtmlViaWebVpn, fetchScheduleViaWebVpn } from "../auth/webvpn.js";
-import { fetchPortalSchedule, fetchPortalGrades, parseReportHtml } from "../auth/zhjw-roam.js";
+import {
+  fetchGradesHtmlViaWebVpn,
+  fetchPortalScheduleHtmlViaWebVpn,
+  fetchScheduleViaWebVpn,
+} from "../auth/webvpn.js";
+import {
+  extractPortalCells,
+  fetchPortalSchedule,
+  fetchPortalGrades,
+  parseReportHtml,
+  type PortalCourseCell,
+} from "../auth/zhjw-roam.js";
 import { weeksInclude } from "./schedule-parse.js";
 
 /**
@@ -115,6 +125,25 @@ export function parseJxrlJsonp(text: string): NormalizedScheduleItem[] {
     }));
 }
 
+/** portal3rd 格子 → 课表条目（周模板，无具体日期；--date 时展开）。 */
+function portalCellsToItems(cells: PortalCourseCell[]): NormalizedScheduleItem[] {
+  return cells.flatMap((c) =>
+    c.entries.map((e) => ({
+      date: "",
+      start: PERIOD_TIMES[c.period]?.start ?? "",
+      end: PERIOD_TIMES[c.period]?.end ?? "",
+      title: e.course_name,
+      location: e.location,
+      category: "上课",
+      weekday: c.weekday,
+      period: c.period,
+      weeks: e.weeks,
+      teacher: e.teacher,
+      nature: e.nature,
+    })),
+  );
+}
+
 export class InfoAdapter {
   constructor(private readonly helper: Learn2018Helper) {}
 
@@ -186,9 +215,31 @@ export class InfoAdapter {
         if (items.length > 0) return items;
         failures.push("WebVPN: 空数据");
       } catch (err) {
-        if (err instanceof ThuError && err.code.startsWith("AUTH")) throw err;
+        errors.push(err);
         failures.push(`WebVPN: ${err instanceof Error ? err.message : String(err)}`);
       }
+      // jxmh JSON 只认 App 会话；网页漫游建立的会话改抓 portal3rd 周模板页
+      try {
+        const session = await loadSession();
+        const html = await fetchPortalScheduleHtmlViaWebVpn({
+          fetch: (u, i) => this.helper.fetchWithSession(u, i),
+          device: session ?? undefined,
+        });
+        const items = portalCellsToItems(extractPortalCells(html));
+        if (items.length > 0) return items;
+        failures.push("WebVPN portal: 空数据");
+      } catch (err) {
+        errors.push(err);
+        failures.push(`WebVPN portal: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      const authErr = errors.find(
+        (e): e is ThuError => e instanceof ThuError && e.code.startsWith("AUTH"),
+      );
+      if (authErr) throw authErr;
+      const netErr = errors.find(
+        (e): e is ThuError => e instanceof ThuError && e.code === "NETWORK_OFF_CAMPUS",
+      );
+      if (netErr) throw netErr;
       throw new ThuError({
         code: "NETWORK_OFF_CAMPUS",
         message: `当前不在校园网内，WebVPN 也没取到课表（${failures.join("；")}）。`,
@@ -222,22 +273,7 @@ export class InfoAdapter {
         fingerGenPrint: session.fingerGenPrint,
         fingerGenPrint3: session.fingerGenPrint3,
       });
-      // 归一化：格子 → 条目（course_name/period→时间占位）
-      const items = cells.flatMap((c) =>
-        c.entries.map((e) => ({
-          date: "", // portal 页面是周模板，无具体日期（--date 时展开）
-          start: PERIOD_TIMES[c.period]?.start ?? "",
-          end: PERIOD_TIMES[c.period]?.end ?? "",
-          title: e.course_name,
-          location: e.location,
-          category: "上课",
-          weekday: c.weekday,
-          period: c.period,
-          weeks: e.weeks,
-          teacher: e.teacher,
-          nature: e.nature,
-        })),
-      );
+      const items = portalCellsToItems(cells);
       if (items.length > 0) return items;
       failures.push("portal: 空数据");
     } catch (err) {

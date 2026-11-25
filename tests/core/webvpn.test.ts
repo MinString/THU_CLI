@@ -14,6 +14,8 @@ import {
   createWebVpnFetch,
   ensureWebVpnSession,
   roamZhjwViaWebVpn,
+  probeWebVpnSession,
+  fetchPortalScheduleHtmlViaWebVpn,
 } from "../../src/core/auth/webvpn.js";
 
 const LOGIN_HTML = `
@@ -538,5 +540,118 @@ describe("roamZhjwViaWebVpn 自动恢复", () => {
   it("没给 device：保持原行为，报 AUTH_REQUIRED", async () => {
     const { fetch } = vpnChain();
     await expect(roamZhjwViaWebVpn(fetch)).rejects.toMatchObject({ code: "AUTH_REQUIRED" });
+  });
+});
+
+/**
+ * 2026-11-25 校外实测链：WebVPN 会话有效，但 info 未登录 → onlineAppRedirect 403；
+ * 反代内 roamingToApp 跳到**真实** id 的 checkSingle 表单，ticket 经反代交给 info 后落到 zhjw portal3rd。
+ */
+function portalChain() {
+  const state = { infoOk: false, directCheck: 0, proxiedCheck: 0, roams: 0 };
+  const infoKey = webVpnHostKey("info.tsinghua.edu.cn");
+  const zhjwKey = webVpnHostKey("zhjw.cic.tsinghua.edu.cn");
+  const res = (body: string, url: string, status = 200) => {
+    const r = new Response(body, { status });
+    Object.defineProperty(r, "url", { value: url });
+    return r;
+  };
+  const fetch = async (input: string | URL | Request): Promise<Response> => {
+    const u = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (u === `${WEBVPN_HOST}/`) return res("<title>清华大学WebVPN</title>", u);
+    if (u.startsWith(WEBVPN_ROAMING_URL)) {
+      state.roams++;
+      return res("<title>403</title>", u, 403);
+    }
+    if (u === "https://id.tsinghua.edu.cn/do/off/ui/auth/login/checkSingle") {
+      state.directCheck++;
+      return res(
+        `<a href="https://info.tsinghua.edu.cn/f/j_spring_security_thauth_roaming_entry?atOnce=atOnce&&ticket=T">go</a>`,
+        u,
+      );
+    }
+    if (u.includes("/login/checkSingle")) {
+      state.proxiedCheck++;
+      return res("", u, 405);
+    }
+    if (u.startsWith(`${WEBVPN_HOST}/https/${infoKey}/f/j_spring_security_thauth_roaming_entry`)) {
+      state.infoOk = true;
+      return res(
+        "",
+        `${WEBVPN_HOST}/http/${zhjwKey}/portal3rd.do?url=/portal3rd.do&m=bks_yjkbSearch`,
+      );
+    }
+    if (u.startsWith(`${WEBVPN_HOST}/https/${infoKey}/f/info/portal_fg/teacher/roamingToApp`)) {
+      return state.infoOk
+        ? res("", `${WEBVPN_HOST}/http/${zhjwKey}/portal3rd.do?url=/portal3rd.do&m=bks_yjkbSearch`)
+        : res(
+            `<form action="/do/off/ui/auth/login/checkSingle" method="POST"></form>`,
+            "https://id.tsinghua.edu.cn/do/off/ui/auth/login/form/abc",
+          );
+    }
+    if (u.startsWith(`${WEBVPN_HOST}/http/${zhjwKey}/portal3rd.do`)) return res("KB-PAGE", u);
+    return res("", u);
+  };
+  return { fetch, state };
+}
+
+describe("onlineAppRedirect 403 时走网页漫游", () => {
+  it("checkSingle 直连真实 id（不走反代），ticket 经反代交给 info，落到 zhjw portal3rd", async () => {
+    const { fetch, state } = portalChain();
+    await roamZhjwViaWebVpn(fetch, undefined, { fingerPrint: "fp" });
+    expect(state.directCheck).toBe(1);
+    expect(state.proxiedCheck).toBe(0);
+    expect(state.infoOk).toBe(true);
+  });
+
+  it("device 里混着 fetch 等字段（空教室传整个 params）也不会覆盖反代 fetch", async () => {
+    const { fetch, state } = portalChain();
+    const bogus = async () => new Response("wrong fetch");
+    const device = { fingerPrint: "fp", fetch: bogus } as { fingerPrint: string };
+    await roamZhjwViaWebVpn(fetch, undefined, device);
+    expect(state.infoOk).toBe(true);
+  });
+
+  it("课表兜底：漫游后经反代取 portal3rd 课表页", async () => {
+    const { fetch } = portalChain();
+    const html = await fetchPortalScheduleHtmlViaWebVpn({ fetch, device: { fingerPrint: "fp" } });
+    expect(html).toBe("KB-PAGE");
+  });
+});
+
+describe("createWebVpnFetch directHosts", () => {
+  it("directHosts 里的校内域名直连，其余校内域名照常走反代", async () => {
+    const seen: string[] = [];
+    const base = async (input: string | URL | Request): Promise<Response> => {
+      const u = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      seen.push(u);
+      return new Response("");
+    };
+    const f = createWebVpnFetch(base, { directHosts: ["id.tsinghua.edu.cn"] });
+    await f("https://id.tsinghua.edu.cn/do/off/ui/auth/login/checkSingle");
+    await f("https://info.tsinghua.edu.cn/x");
+    expect(seen[0]).toBe("https://id.tsinghua.edu.cn/do/off/ui/auth/login/checkSingle");
+    expect(seen[1]).toBe(toWebVpnUrl("https://info.tsinghua.edu.cn/x"));
+  });
+});
+
+describe("probeWebVpnSession", () => {
+  const at =
+    (url: string, body = "") =>
+    async () => {
+      const r = new Response(body);
+      Object.defineProperty(r, "url", { value: url });
+      return r;
+    };
+  it("停在 WebVPN 首页 → 有效", async () => {
+    expect(await probeWebVpnSession(at(`${WEBVPN_HOST}/`, "<title>资源站点</title>"))).toBe(true);
+  });
+  it("被打回 /login 或 id 登录页 → 无效", async () => {
+    expect(await probeWebVpnSession(at(`${WEBVPN_HOST}/login`))).toBe(false);
+    expect(
+      await probeWebVpnSession(
+        at("https://id.tsinghua.edu.cn/do/off/ui/auth/login/form/x", '<input name="i_user">'),
+      ),
+    ).toBe(false);
   });
 });

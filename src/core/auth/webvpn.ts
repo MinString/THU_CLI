@@ -3,16 +3,16 @@ import { sm2 } from "sm-crypto";
 import * as cheerio from "cheerio";
 import type { Fetch } from "thu-learn-lib";
 import { ThuError } from "../errors.js";
-import { roamWithCheckSingle } from "./zhjw-roam.js";
+import { INFO_ROAMING_APP, roamWithCheckSingle } from "./zhjw-roam.js";
 
 /**
  * WebVPN（webvpn.tsinghua.edu.cn）会话 + 校内系统漫游。
  *
  * ⭐ 核心认知（2026-11-21 逆向定案）：
- * 1. WebVPN 本身走 OAuth（oauth.tsinghua.edu.cn, client_id=WEBVPN），
- *    但换票给校内系统（zhjw/info/card）时，**id 登录必须在 WebVPN 反代内完成**
- *    （WEB_VPN_ID_LOGIN_URL），这样 CAS cookie 存在代理会话里，
- *    info 的 roamingToApp 才能换出票。直接登录真实 id.tsinghua.edu.cn 没用。
+ * 1. WebVPN 本身走 OAuth（oauth.tsinghua.edu.cn, client_id=WEBVPN）。
+ *    换票给校内系统：2026-11-25 校外实测，反代内的 info 会把未登录用户跳到**真实**
+ *    id.tsinghua.edu.cn——用本机 id 会话 checkSingle 换出 ticket，再经反代交给 info 即可
+ *    （见 roamZhjwPortalViaWebVpn）。
  * 2. 每个"目标系统"都需要一次独立的换票：zhjw 课表走
  *    info 门户 onlineAppRedirect（ROAMING_URL, yyfwid=课表的 YYFWID）。
  * 3. hostKey 表来自 thu-info-app（77726476706e69737468656265737421 前缀 = "wrdvpnisthebest!" hex）。
@@ -55,6 +55,8 @@ export function isCampusHost(hostname: string): boolean {
     (h === "tsinghua.edu.cn" || h.endsWith(".tsinghua.edu.cn")) && h !== "webvpn.tsinghua.edu.cn"
   );
 }
+
+const ID_HOST = "id.tsinghua.edu.cn";
 
 /** WebVPN 反代内的统一身份认证端点（id 本身也走反代！）。 */
 const WEB_VPN_ID_HOST_KEY = webVpnHostKey("id.tsinghua.edu.cn");
@@ -214,7 +216,9 @@ export async function ensureWebVpnSession(params: {
   try {
     landed = await roamWithCheckSingle({
       fetch: params.fetch,
-      ...params.device,
+      fingerPrint: params.device.fingerPrint,
+      fingerGenPrint: params.device.fingerGenPrint,
+      fingerGenPrint3: params.device.fingerGenPrint3,
       targetUrl: `${WEBVPN_HOST}/`,
       isSolved: (url) =>
         url.startsWith(`${WEBVPN_HOST}/`) &&
@@ -329,6 +333,12 @@ export async function roamZhjwViaWebVpn(
   if (!roamingUrl && device) {
     await ensureWebVpnSession({ fetch, device });
     roamingUrl = await fetchRoamingUrl(fetch, yyfwid);
+    // 2026-11-25 校外实测：免密建立的 WebVPN 会话里 info 门户未登录，onlineAppRedirect 一律 403。
+    // 改走网页漫游：反代内 roamingToApp → 真实 id checkSingle → ticket 经反代交给 info → zhjw portal3rd
+    if (!roamingUrl) {
+      await roamZhjwPortalViaWebVpn(fetch, device);
+      return;
+    }
   }
   if (!roamingUrl) {
     throw new ThuError({
@@ -340,6 +350,47 @@ export async function roamZhjwViaWebVpn(
   }
   // roamingurl 可能是原始 info 地址，也可能已是（相对的）反代地址
   await fetch(toWebVpnUrl(new URL(roamingUrl, WEBVPN_HOST).href), { redirect: "follow" });
+}
+
+/**
+ * 经 WebVPN 的网页漫游建立 zhjw 会话（不依赖 onlineAppRedirect）。
+ *
+ * 反代内的 info 会把未登录用户跳到**真实**的 id.tsinghua.edu.cn（不走反代），
+ * 所以 id 请求直连、其余校内域名走反代：checkSingle 用本机信任设备的 id 会话换出 info ticket，
+ * ticket 经反代交给 info，info 再漫游到反代内的 zhjw portal3rd。
+ */
+export async function roamZhjwPortalViaWebVpn(
+  fetch: Fetch,
+  device: DeviceFingerprints,
+): Promise<string> {
+  const landed = await roamWithCheckSingle({
+    fetch: createWebVpnFetch(fetch, { directHosts: [ID_HOST] }),
+    // 只取指纹字段：调用方传来的 device 可能是带 fetch 的整个 params（如空教室），展开会覆盖 fetch
+    fingerPrint: device.fingerPrint,
+    fingerGenPrint: device.fingerGenPrint,
+    fingerGenPrint3: device.fingerGenPrint3,
+    targetUrl: INFO_ROAMING_APP,
+    isSolved: (url) => url.includes("zhjw.cic.tsinghua.edu.cn") && url.includes("portal3rd"),
+  });
+  if (landed.url.includes("logoutByIpChange")) throw ipChangedError();
+  return landed.url;
+}
+
+/** zhjw portal3rd 课表页（周模板 HTML，GBK）。 */
+export const ZHJW_PORTAL_SCHEDULE_URL =
+  "http://zhjw.cic.tsinghua.edu.cn/portal3rd.do?url=/portal3rd.do&m=bks_yjkbSearch";
+
+/**
+ * 校外经 WebVPN 取 portal3rd 课表页（解码后的 HTML，交给 extractPortalCells）。
+ * jxmh_out.do JSON 只认 App 会话入口（onlineAppRedirect），网页漫游建立的会话拿不到，用它兜底。
+ */
+export async function fetchPortalScheduleHtmlViaWebVpn(params: {
+  fetch: Fetch;
+  device?: DeviceFingerprints | undefined;
+}): Promise<string> {
+  await roamZhjwViaWebVpn(params.fetch, YYFWID_KB, params.device);
+  const resp = await params.fetch(toWebVpnUrl(ZHJW_PORTAL_SCHEDULE_URL), { redirect: "follow" });
+  return new TextDecoder("gbk").decode(Buffer.from(await resp.arrayBuffer()));
 }
 
 async function fetchJxrl(
@@ -389,14 +440,20 @@ export async function fetchGradesHtmlViaWebVpn(params: {
 }
 
 /**
- * WebVPN 会话探活（只读）：请求 info 漫游接口，能拿到 roamingurl 才算真的可用。
+ * WebVPN 会话探活（只读）：打开 WebVPN 首页，停在首页（没被打回 /login 或 id 登录页）才算可用。
  * 只看 wengine_vpn_ticket cookie 在不在是不够的——过期的 ticket 还留在 jar 里。
+ * （不用 info onlineAppRedirect：免密建立的会话里 info 未登录，那个接口一律 403。）
  */
 export async function probeWebVpnSession(fetch: Fetch): Promise<boolean> {
   try {
-    const resp = await fetch(`${WEBVPN_ROAMING_URL}?yyfwid=${YYFWID_KB}&machine=p`);
-    const json = JSON.parse(await resp.text()) as { object?: { roamingurl?: unknown } };
-    return typeof json.object?.roamingurl === "string" && json.object.roamingurl !== "";
+    const resp = await fetch(`${WEBVPN_HOST}/`, { redirect: "follow" });
+    const html = await resp.text();
+    return (
+      resp.url.startsWith(`${WEBVPN_HOST}/`) &&
+      !/^\/login\b/.test(new URL(resp.url).pathname) &&
+      !html.includes("checkSingle") &&
+      !html.includes("i_user")
+    );
   } catch {
     return false;
   }
@@ -451,12 +508,20 @@ function unproxyResponse(resp: Response): Response {
  *   这样 roamWithCheckSingle 的 isSolved / ticket 正则、各 adapter 的 URL 判断都不用改。
  * arrayBuffer()/json() 不做改写（GBK 页面、JSON 接口里一般不含需要跟随的地址）。
  */
-export function createWebVpnFetch(base: Fetch): Fetch {
+export function createWebVpnFetch(
+  base: Fetch,
+  opts: {
+    /** 不走反代、直连的校内域名（如 id：反代内的 info 会跳到真实 id）。 */
+    directHosts?: readonly string[];
+  } = {},
+): Fetch {
+  const direct = new Set((opts.directHosts ?? []).map((h) => h.toLowerCase()));
   return async (input, init) => {
     const url = requestUrl(input);
     let target = url;
     try {
-      if (isCampusHost(new URL(url).hostname)) target = toWebVpnUrl(url);
+      const host = new URL(url).hostname.toLowerCase();
+      if (isCampusHost(host) && !direct.has(host)) target = toWebVpnUrl(url);
     } catch {
       /* 相对地址等：原样交给底层 */
     }
