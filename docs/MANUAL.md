@@ -210,6 +210,10 @@ thu mcp serve                 # stdio 模式，21 个只读工具
 - OAuth 2.0：`/login` → `oauth.tsinghua.edu.cn/thu-oauth/auth?client_id=WEBVPN` → id 表单
   （信任设备时是 checkSingle，免密）→ `oauth…/callback?ticket=` → `/login?oauth_login=true&code=` → `wengine_vpn_ticket` 生效
 - 会话绑定出口 IP：IP 一变就被 302 到 `/login?logoutByIpChange=true`
+- 反代内换票（2026-11-25 校外实测）：免密建立的会话里 info 门户未登录，`onlineAppRedirect` 一律 403。
+  改走网页漫游：反代内 `roamingToApp` 会跳到**真实** id（不走反代）→ 直连 POST checkSingle →
+  ticket 经反代交给 info → info 漫游到反代内 zhjw `portal3rd.do`（`roamZhjwPortalViaWebVpn`）。
+  这种会话下 `jxmh_out.do` JSON 返回空，课表改抓 `portal3rd.do?url=/portal3rd.do&m=bks_yjkbSearch`
 - 反代 URL：`/{http|https}[-端口]/<hostKey><path>`
 - hostKey = hex(IV) + hex(AES-128-CFB(域名))，key = IV = `wrdvpnisthebest!`（前缀即 `77726476706e69737468656265737421`），
   任意校内域名可现算（`webVpnHostKey` / `decodeWebVpnHostKey`）。thu-info-app HOST_MAP 里 card、zhjwxk 两项是错的

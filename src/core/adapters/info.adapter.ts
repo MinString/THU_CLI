@@ -306,7 +306,7 @@ export class InfoAdapter {
       code: "UPSTREAM_CHANGED",
       message: `教务课表获取失败（${failures.join("；")}）`,
       action: "REPORT_BUG",
-      hint: "请先运行 `thu webvpn login`（输入一次密码建立 WebVPN+教务会话）后重试。",
+      hint: "请先运行 `thu webvpn login` 建立 WebVPN+教务会话（信任设备免密）后重试。",
     });
   }
 

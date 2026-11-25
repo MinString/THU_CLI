@@ -346,5 +346,5 @@ echo "" | pnpm dev auth login; echo "exit=$?"
   - [x] 实现 `thu mcp serve`，基于同一套 Zod Schema 将只读 Service 暴露为 MCP Tools。（21 个只读工具）
   - [x] 额外完成：`life elec history`、`life library seats` / `loans` / `bookings`、`thu brief`、本地缓存层。
 - **Phase 3（校外访问与受控写操作）**：
-  - [x] 接入 WebVPN 自动路由（`network.mode = auto`）。（`network_mode` + `thu net probe`，探测识别校外 lb-auth 网关；校外时课表 / 成绩 / 空教室走 WebVPN，信任设备免密自动建会话；校园卡、电费、图书馆校外实测可直连；hostKey 改为 AES-CFB 现算。WebVPN 端到端仍需在出口 IP 稳定的校外网络复测——云端测试环境出口 IP 轮换，会话被 `logoutByIpChange` 注销）
+  - [x] 接入 WebVPN 自动路由（`network.mode = auto`）。（`network_mode` + `thu net probe`，探测识别校外 lb-auth 网关；校外时课表 / 成绩 / 空教室走 WebVPN，信任设备免密自动建会话；校园卡、电费、图书馆校外实测可直连；hostKey 改为 AES-CFB 现算。2026-11-25 已在出口 IP 稳定的校外网络端到端复测通过：免密会话下 info 门户未登录、`onlineAppRedirect` 403，改走反代内网页漫游 + portal3rd 课表页；出口 IP 轮换的网络仍会被 `logoutByIpChange` 注销，报 exit 4）
   - [x] 参考 `GoAuthing` 实现 `thu net status` / `login` / `logout`（配齐 `--dry-run` 与 `--confirm` 护栏）。（`net login` 的真实认证尚未验证，需要校园网密码）
