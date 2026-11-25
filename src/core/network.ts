@@ -51,6 +51,14 @@ export function isNetworkError(err: unknown): boolean {
   );
 }
 
+/** 校外网关跳转（lb-auth / WebVPN）：说明当前不在校园网内。 */
+export function isOffCampusGatewayRedirect(location: string | null): boolean {
+  if (!location) return false;
+  return /^https?:\/\/(oauth\.tsinghua\.edu\.cn\/lb-auth\/|webvpn\.tsinghua\.edu\.cn\/)/i.test(
+    location,
+  );
+}
+
 interface ProbeRecord {
   on_campus: boolean;
   probed_at: number;
@@ -86,13 +94,14 @@ export async function probeCampus(
   const url = process.env.THU_CAMPUS_PROBE_URL ?? DEFAULT_PROBE_URL;
   let onCampus: boolean;
   try {
-    // 只要拿到任何 HTTP 响应就算可达（状态码无所谓）
-    await fetch(url, {
+    // 拿到 HTTP 响应就算可达——除非被校外网关挡回：2026-11 实测校外访问 zhjw/info 会
+    // 307 到 oauth.tsinghua.edu.cn/lb-auth/lbredirect（再转进 WebVPN），这不算「在校内」
+    const resp = await fetch(url, {
       method: "HEAD",
       redirect: "manual",
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
-    onCampus = true;
+    onCampus = !isOffCampusGatewayRedirect(resp.headers.get("location"));
   } catch {
     onCampus = false;
   }
@@ -135,22 +144,5 @@ export async function classifyNetworkError(err: unknown): Promise<ThuError | nul
     action: "RETRY_LATER",
     hint: "校园网是通的，可能是该服务临时故障，稍后重试。",
     cause: err,
-  });
-}
-
-/**
- * 只能在校园网内使用的功能（校园卡、电费、图书馆、空教室：WebVPN 暂不支持）。
- * 校外时直接给出明确提示，而不是等请求超时再报一个看不懂的网络错误。
- */
-export async function requireCampus(service: string): Promise<void> {
-  if (!(await isOffCampus())) return;
-  throw new ThuError({
-    code: "NETWORK_OFF_CAMPUS",
-    message: `「${service}」需要在校园网环境下使用（当前判断不在校内）。`,
-    action: "CHECK_NETWORK",
-    hint:
-      getNetworkMode() === "webvpn"
-        ? "该功能暂不支持 WebVPN；回到校内后可 `thu config unset network_mode`。"
-        : "请连接校园网后重试；若其实在校内，可 `thu net probe --force` 重新检测。",
   });
 }

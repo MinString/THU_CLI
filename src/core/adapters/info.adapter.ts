@@ -163,11 +163,14 @@ export class InfoAdapter {
     return withCache("info.schedule", null, TTL.SLOW, () => this.scheduleUncached());
   }
 
-  private fetchViaWebVpn(): Promise<string> {
+  private async fetchViaWebVpn(): Promise<string> {
+    const range = await this.scheduleRange();
+    const session = await loadSession();
     return fetchScheduleViaWebVpn({
       fetch: (u, i) => this.helper.fetchWithSession(u, i),
-      semesterStart: this.rangeStart(),
-      semesterEnd: this.rangeEnd(),
+      semesterStart: range.start,
+      semesterEnd: range.end,
+      device: session ?? undefined,
     });
   }
 
@@ -195,9 +198,10 @@ export class InfoAdapter {
     }
 
     // 路径 1：直连（校内网或已有 zhjw 会话）
+    const range = await this.scheduleRange();
     const directUrl =
       `https://zhjw.cic.tsinghua.edu.cn/jxmh_out.do?m=bks_jxrl_all` +
-      `&p_start_date=${this.rangeStart()}&p_end_date=${this.rangeEnd()}&jsoncallback=m`;
+      `&p_start_date=${range.start}&p_end_date=${range.end}&jsoncallback=m`;
     try {
       const resp = await this.helper.fetchWithSession(directUrl);
       const items = parseJxrlJsonp(await resp.text());
@@ -270,12 +274,25 @@ export class InfoAdapter {
     });
   }
 
-  /** 课表查询范围（整学期）。 */
-  private rangeStart(): string {
-    return "20260901";
-  }
-  private rangeEnd(): string {
-    return "20270301";
+  /**
+   * 课表查询范围（整学期，YYYYMMDD）：取网络学堂的当前学期起止；
+   * 学期接口挂了就退回「今天前后各半年」，保证换学期后不会永远查旧学期。
+   */
+  async scheduleRange(): Promise<{ start: string; end: string }> {
+    try {
+      const sem = await this.currentSemester();
+      const start = sem.start.replace(/\D/g, "").slice(0, 8);
+      const end = sem.end.replace(/\D/g, "").slice(0, 8);
+      if (/^\d{8}$/.test(start) && /^\d{8}$/.test(end)) return { start, end };
+    } catch {
+      /* 走兜底 */
+    }
+    const day = 86_400_000;
+    const compact = (d: Date) => ymd(d).replace(/-/g, "");
+    return {
+      start: compact(new Date(Date.now() - 183 * day)),
+      end: compact(new Date(Date.now() + 183 * day)),
+    };
   }
 
   /**
@@ -303,7 +320,10 @@ export class InfoAdapter {
     if (await isOffCampus()) {
       try {
         return parseReportHtml(
-          await fetchGradesHtmlViaWebVpn({ fetch: (u, i) => this.helper.fetchWithSession(u, i) }),
+          await fetchGradesHtmlViaWebVpn({
+            fetch: (u, i) => this.helper.fetchWithSession(u, i),
+            device: session,
+          }),
         );
       } catch (err) {
         if (err instanceof ThuError) throw err;

@@ -114,7 +114,6 @@ export async function fetchJieliDevices(buildingId: string): Promise<WasherDevic
 // ---------- 宿舍电费 ----------
 
 import type { Fetch } from "thu-learn-lib";
-import { requireCampus } from "../network.js";
 import { roamWithCheckSingle } from "../auth/zhjw-roam.js";
 import { ThuError } from "../errors.js";
 import { TTL, withCache } from "../cache.js";
@@ -296,6 +295,8 @@ async function fetchCardBalanceUncached(params: {
     body: JSON.stringify({ idserial }),
   });
   const raw = await r2.text();
+  const rejected = cardRejection(raw);
+  if (rejected) throw rejected;
   const envelope = (() => {
     try {
       return JSON.parse(raw) as { data?: string };
@@ -369,6 +370,29 @@ export function localYmd(d: Date): string {
 }
 
 /** 响应可能是 {data:"<密文>"} 信封，也可能直接是密文。 */
+/**
+ * 校园卡接口的明文失败信封：`{"success":false,"message":"CORE70235","resultData":null}`。
+ * 这不是「改版」，是上游拒绝了这次请求（实测：会话刚建立时能查，随后连续返回 CORE70235，
+ * 疑似频率限制或会话绑定出口 IP），报成可重试错误，别误导成 REPORT_BUG。
+ */
+export function cardRejection(raw: string): ThuError | null {
+  let env: { success?: unknown; message?: unknown; data?: unknown };
+  try {
+    env = JSON.parse(raw) as typeof env;
+  } catch {
+    return null;
+  }
+  if (env.success !== false || typeof env.data === "string") return null;
+  const code = typeof env.message === "string" && env.message ? env.message : "未知";
+  return new ThuError({
+    code: "UPSTREAM_TIMEOUT",
+    message: `校园卡接口拒绝了请求（${code}）。`,
+    action: "RETRY_LATER",
+    retryable: true,
+    hint: "稍等几分钟再试；若持续出现，运行 `thu auth login` 刷新会话。",
+  });
+}
+
 export function decryptCardEnvelope(raw: string): unknown {
   let inner = raw;
   try {
@@ -444,6 +468,8 @@ async function fetchCardTransactionsUncached(params: {
       }),
     });
     const raw = await r2.text();
+    const rejected = cardRejection(raw);
+    if (rejected) throw rejected;
     const page = decryptCardEnvelope(raw) as {
       resultData?: { rows?: Record<string, unknown>[]; total?: unknown }; // total 上游可能是字符串
     } | null;
@@ -499,13 +525,13 @@ async function fetchCardTransactionsUncached(params: {
 
 /** fetchEleBalance（带 life.elec 缓存）。 */
 export async function fetchEleBalance(params: SessionParams): Promise<EleBalance> {
-  await requireCampus("电费");
+  // 家园（m.myhome）校外可直连（2026-11-25 校外实测），不再要求校园网
   return withCache("life.elec", {}, TTL.FAST, () => fetchEleBalanceUncached(params));
 }
 
 /** fetchCardBalance（带 life.card 缓存）。 */
 export async function fetchCardBalance(params: SessionParams): Promise<CardBalance> {
-  await requireCampus("校园卡");
+  // card.tsinghua.edu.cn 校外可直连查余额（2026-11-25 校外实测）
   return withCache("life.card", {}, TTL.FAST, () => fetchCardBalanceUncached(params));
 }
 
@@ -513,7 +539,7 @@ export async function fetchCardBalance(params: SessionParams): Promise<CardBalan
 export async function fetchCardTransactions(
   params: SessionParams & { days?: number | undefined; pageSize?: number | undefined },
 ): Promise<{ items: CardTxItem[]; summary: CardTxSummary }> {
-  await requireCampus("校园卡");
+  // card.tsinghua.edu.cn 校外可直连（2026-11-25 校外实测）
   return withCache("life.card_tx", { days: params.days, pageSize: params.pageSize }, TTL.FAST, () =>
     fetchCardTransactionsUncached(params),
   );
@@ -629,7 +655,6 @@ async function fetchElePayRecordsUncached(
 export async function fetchElePayRecords(
   params: SessionParams & { maxPages?: number | undefined },
 ): Promise<ElePayRecord[]> {
-  await requireCampus("电费");
   return withCache("life.elec_history", { maxPages: params.maxPages }, TTL.FAST, () =>
     fetchElePayRecordsUncached(params),
   );
@@ -700,7 +725,7 @@ export function normalizeSeatAreas(
 export async function fetchLibrarySeats(
   params: SessionParams & { find?: string | undefined; date?: Date | undefined },
 ): Promise<LibrarySeatArea[]> {
-  await requireCampus("图书馆座位");
+  // seat.lib 校外可直连（2026-11-25 校外实测）
   await roamWithCheckSingle({
     fetch: params.fetch,
     fingerPrint: params.fingerPrint,

@@ -1,5 +1,5 @@
 import { ThuError } from "../errors.js";
-import { requireCampus } from "../network.js";
+import { isOffCampus } from "../network.js";
 import iconv from "iconv-lite";
 import type { Fetch } from "thu-learn-lib";
 
@@ -409,7 +409,19 @@ export async function fetchClassroomState(params: {
   building: string;
   week: number;
 }): Promise<ClassroomWeek[]> {
-  await requireCampus("空教室");
+  const url =
+    `https://zhjw.cic.tsinghua.edu.cn/pk.classroomctrl.do?m=qyClassroomState` +
+    `&classroom=${encodeGb2312(params.building)}&weeknumber=${params.week}`;
+  if (await isOffCampus()) {
+    // 校外：zhjw 只能经 WebVPN（动态 import 避免与 webvpn.ts 循环依赖）
+    const { fetchClassroomHtmlViaWebVpn } = await import("./webvpn.js");
+    const html = await fetchClassroomHtmlViaWebVpn({
+      fetch: params.fetch,
+      device: params,
+      zhjwUrl: url,
+    });
+    return parseClassroomHtml(html);
+  }
   const roam = await roamWithCheckSingle({
     fetch: params.fetch,
     fingerPrint: params.fingerPrint,
@@ -420,9 +432,6 @@ export async function fetchClassroomState(params: {
     isSolved: (url) => url.includes("zhjw.cic.tsinghua.edu.cn") && url.includes("portal3rd"),
   });
   if (roam.url.length === 0) throw new Error("unreachable");
-  const url =
-    `https://zhjw.cic.tsinghua.edu.cn/pk.classroomctrl.do?m=qyClassroomState` +
-    `&classroom=${encodeGb2312(params.building)}&weeknumber=${params.week}`;
   const resp = await params.fetch(url);
   const html = decodeGb(Buffer.from(await resp.arrayBuffer()));
   return parseClassroomHtml(html);

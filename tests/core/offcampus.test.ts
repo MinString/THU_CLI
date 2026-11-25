@@ -1,37 +1,35 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { saveConfig } from "../../src/core/config.js";
-import { requireCampus } from "../../src/core/network.js";
 import { fetchGradesHtmlViaWebVpn, WEBVPN_REPORT_URL } from "../../src/core/auth/webvpn.js";
-import { fetchCardBalance } from "../../src/core/adapters/life.adapter.js";
+import { cardRejection, fetchCardBalance } from "../../src/core/adapters/life.adapter.js";
 
 afterEach(() => {
   saveConfig({});
 });
 
-describe("requireCampus（校外只能在校园网用的功能）", () => {
-  it("校内放行；校外报 NETWORK_OFF_CAMPUS（exit 4）并点名功能", async () => {
-    saveConfig({ network_mode: "campus" });
-    await expect(requireCampus("校园卡")).resolves.toBeUndefined();
-    saveConfig({ network_mode: "webvpn" });
-    await expect(requireCampus("校园卡")).rejects.toMatchObject({
-      code: "NETWORK_OFF_CAMPUS",
-      exitCode: 4,
-      message: expect.stringContaining(
-        "校园卡需要在校园网环境".replace("校园卡", "「校园卡」"),
-      ) as unknown,
-    });
-  });
-  it("校外时校园卡查询不发任何请求就失败", async () => {
+describe("校外可直连的服务不再被拦", () => {
+  it("校外时校园卡查询照常发请求（不再直接报 NETWORK_OFF_CAMPUS）", async () => {
     saveConfig({ network_mode: "webvpn" });
     let calls = 0;
     const fetch = () => {
       calls++;
-      return Promise.reject(new Error("should not fetch"));
+      return Promise.reject(new Error("boom"));
     };
-    await expect(fetchCardBalance({ fetch, fingerPrint: "fp" })).rejects.toMatchObject({
-      code: "NETWORK_OFF_CAMPUS",
-    });
-    expect(calls).toBe(0);
+    await expect(fetchCardBalance({ fetch, fingerPrint: "fp" })).rejects.toThrow();
+    expect(calls).toBeGreaterThan(0);
+  });
+});
+
+describe("cardRejection", () => {
+  it("明文失败信封 → 可重试的 UPSTREAM_TIMEOUT，带上游代码", () => {
+    const err = cardRejection('{"message":"CORE70235","resultData":null,"success":false}');
+    expect(err).toMatchObject({ code: "UPSTREAM_TIMEOUT", retryable: true });
+    expect(err?.message).toContain("CORE70235");
+  });
+  it("加密信封 / 非 JSON / 成功响应 → null", () => {
+    expect(cardRejection('{"success":false,"data":"cipher"}')).toBeNull();
+    expect(cardRejection("cipher-text")).toBeNull();
+    expect(cardRejection('{"success":true,"resultData":{}}')).toBeNull();
   });
 });
 

@@ -457,8 +457,8 @@ export async function tryEstablishWebVpn(params: {
   username: string;
   password: string;
   fingerPrint: string;
-  fingerGenPrint?: string;
-  fingerGenPrint3?: string;
+  fingerGenPrint?: string | undefined;
+  fingerGenPrint3?: string | undefined;
   opts?: StateDirOptions;
 }): Promise<{ ok: boolean; reason?: string }> {
   const session = await loadSession(params.opts);
