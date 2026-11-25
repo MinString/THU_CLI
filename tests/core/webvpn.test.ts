@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  KNOWN_HOST_KEYS,
   WEBVPN_HOST,
   WEBVPN_JXRL_PREFIX,
   WEBVPN_ROAMING_URL,
@@ -8,6 +7,11 @@ import {
   fetchScheduleViaWebVpn,
   parseIdLoginPage,
   toWebVpnUrl,
+  webVpnHostKey,
+  decodeWebVpnHostKey,
+  fromWebVpnUrl,
+  unproxyText,
+  createWebVpnFetch,
 } from "../../src/core/auth/webvpn.js";
 
 const LOGIN_HTML = `
@@ -143,7 +147,7 @@ describe("toWebVpnUrl", () => {
   it("已知 host → 生成反代 URL（保留路径与查询）", () => {
     const out = toWebVpnUrl("https://zhjw.cic.tsinghua.edu.cn/portal3rd.do?m=bks_yjkbSearch");
     expect(
-      out.startsWith(`${WEBVPN_HOST}/https/${KNOWN_HOST_KEYS["zhjw.cic.tsinghua.edu.cn"]}`),
+      out.startsWith(`${WEBVPN_HOST}/https/${webVpnHostKey("zhjw.cic.tsinghua.edu.cn")}`),
     ).toBe(true);
     expect(out).toContain("/portal3rd.do?m=bks_yjkbSearch");
   });
@@ -152,13 +156,21 @@ describe("toWebVpnUrl", () => {
     expect(toWebVpnUrl("http://zhjw.cic.tsinghua.edu.cn/x")).toContain(`${WEBVPN_HOST}/http/`);
   });
 
-  it("未收录 host → INVALID_ARGS 并提示如何补", () => {
+  it("非校内域名 → INVALID_ARGS", () => {
     expect(() => toWebVpnUrl("https://unknown.example.com/x")).toThrowError(
-      expect.objectContaining({
-        code: "INVALID_ARGS",
-        hint: expect.stringContaining("KNOWN_HOST_KEYS") as string,
-      }),
+      expect.objectContaining({ code: "INVALID_ARGS" }),
     );
+  });
+
+  it("带端口：/https-8443/<key>/", () => {
+    expect(toWebVpnUrl("https://seat.lib.tsinghua.edu.cn:8443/a")).toBe(
+      `${WEBVPN_HOST}/https-8443/${webVpnHostKey("seat.lib.tsinghua.edu.cn")}/a`,
+    );
+  });
+
+  it("已经是 WebVPN 地址 → 原样返回", () => {
+    const u = `${WEBVPN_HOST}/https/${webVpnHostKey("info.tsinghua.edu.cn")}/x`;
+    expect(toWebVpnUrl(u)).toBe(u);
   });
 
   it("非法 URL → INVALID_ARGS", () => {
@@ -365,5 +377,70 @@ describe("parseReportHtml + summarizeGrades（成绩单）", () => {
     const s = summarizeGrades(items);
     expect(s.by_semester).toHaveLength(2);
     expect(s.by_semester[0]?.semester).toBe("2026-2027-1"); // 新学期在前
+  });
+});
+
+describe("hostKey 算法（AES-128-CFB）", () => {
+  it("与 thu-info-app HOST_MAP 的已知值一致", () => {
+    expect(webVpnHostKey("zhjw.cic.tsinghua.edu.cn")).toBe(
+      "77726476706e69737468656265737421eaff4b8b69336153301c9aa596522b20bc86e6e559a9b290",
+    );
+    expect(webVpnHostKey("info.tsinghua.edu.cn")).toBe(
+      "77726476706e69737468656265737421f9f9479369247b59700f81b9991b2631506205de",
+    );
+    expect(webVpnHostKey("id.tsinghua.edu.cn")).toBe(
+      "77726476706e69737468656265737421f9f30f8834396657761d88e29d51367bcfe7",
+    );
+  });
+
+  it("可逆；乱串返回 null", () => {
+    for (const h of [
+      "card.tsinghua.edu.cn",
+      "m.myhome.tsinghua.edu.cn",
+      "discover.lib.tsinghua.edu.cn",
+    ])
+      expect(decodeWebVpnHostKey(webVpnHostKey(h))).toBe(h);
+    expect(decodeWebVpnHostKey("deadbeef")).toBeNull();
+    expect(decodeWebVpnHostKey("00".repeat(40))).toBeNull();
+  });
+});
+
+describe("fromWebVpnUrl / unproxyText", () => {
+  it("反代 URL 还原（含端口、查询）", () => {
+    const orig = "https://seat.lib.tsinghua.edu.cn:8443/api.php?x=1";
+    expect(fromWebVpnUrl(toWebVpnUrl(orig))).toBe(orig);
+    expect(fromWebVpnUrl("http://zhjw.cic.tsinghua.edu.cn/x")).toBeNull();
+    expect(fromWebVpnUrl(`${WEBVPN_HOST}/login`)).toBeNull();
+  });
+
+  it("正文里绝对 / 相对反代地址都还原，其它不动", () => {
+    const key = webVpnHostKey("card.tsinghua.edu.cn");
+    const html = `<a href="/https/${key}/userindex?ticket=T1">x</a> 'https://webvpn.tsinghua.edu.cn/http/${key}/p' /https/zzz/`;
+    expect(unproxyText(html)).toBe(
+      `<a href="https://card.tsinghua.edu.cn/userindex?ticket=T1">x</a> 'http://card.tsinghua.edu.cn/p' /https/zzz/`,
+    );
+  });
+});
+
+describe("createWebVpnFetch", () => {
+  it("校内请求改走反代，外部请求不动；响应 url / text 还原", async () => {
+    const seen: string[] = [];
+    const key = webVpnHostKey("m.myhome.tsinghua.edu.cn");
+    const base = async (input: string | URL | Request): Promise<Response> => {
+      const u = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      seen.push(u);
+      const r = new Response(`go /https/${key}/weixin/?ticket=abc`);
+      Object.defineProperty(r, "url", { value: u });
+      return r;
+    };
+    const f = createWebVpnFetch(base);
+    const resp = await f("https://m.myhome.tsinghua.edu.cn/weixin/a.aspx?q=1");
+    expect(seen[0]).toBe(`${WEBVPN_HOST}/https/${key}/weixin/a.aspx?q=1`);
+    expect(resp.url).toBe("https://m.myhome.tsinghua.edu.cn/weixin/a.aspx?q=1");
+    expect(await resp.clone().text()).toBe(
+      "go https://m.myhome.tsinghua.edu.cn/weixin/?ticket=abc",
+    );
+    await f("https://example.com/x");
+    expect(seen[1]).toBe("https://example.com/x");
   });
 });

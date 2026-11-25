@@ -1,7 +1,13 @@
 import type { Command } from "commander";
 import { loadSession } from "../../core/auth/session-store.js";
 import { tryEstablishWebVpn } from "../../core/auth/helper-factory.js";
-import { toWebVpnUrl, fetchScheduleViaWebVpn, probeWebVpnSession } from "../../core/auth/webvpn.js";
+import {
+  fetchScheduleViaWebVpn,
+  fromWebVpnUrl,
+  probeWebVpnSession,
+  toWebVpnUrl,
+} from "../../core/auth/webvpn.js";
+import { InfoAdapter } from "../../core/adapters/info.adapter.js";
 import { Learn2018Helper } from "thu-learn-lib";
 import { ThuError } from "../../core/errors.js";
 import { emitError, emitSuccess } from "../output.js";
@@ -80,10 +86,11 @@ export function registerWebVpnCommands(program: Command): void {
         if (after) {
           try {
             const helper = new Learn2018Helper({ cookieJar: structuredClone(after.learnJar) });
+            const range = await new InfoAdapter(helper).scheduleRange();
             const text = await fetchScheduleViaWebVpn({
               fetch: (u, i) => helper.fetchWithSession(u, i),
-              semesterStart: "20260901",
-              semesterEnd: "20270301",
+              semesterStart: range.start,
+              semesterEnd: range.end,
             });
             scheduleOk = text.trim().startsWith("m(") && text.includes("nq");
           } catch {
@@ -105,13 +112,23 @@ export function registerWebVpnCommands(program: Command): void {
     });
 
   wv.command("url")
-    .description("把校内 URL 转成 WebVPN 反代地址")
-    .argument("<url>", "校内地址，如 https://zhjw.cic.tsinghua.edu.cn/...")
+    .description("校内 URL ⇄ WebVPN 反代地址（传入反代地址则还原成原始地址）")
+    .argument("<url>", "校内地址（如 https://zhjw.cic.tsinghua.edu.cn/...）或 webvpn 反代地址")
     .action((url: string, _o, cmd) => {
       const g = cmd.optsWithGlobals() as { json?: boolean };
       try {
-        const converted = toWebVpnUrl(url);
-        emitSuccess({ url: converted }, { command: "webvpn.url", json: g.json }, (d) => d.url);
+        const original = url.includes("webvpn.tsinghua.edu.cn") ? fromWebVpnUrl(url) : null;
+        if (url.includes("webvpn.tsinghua.edu.cn") && !original) {
+          throw new ThuError({
+            code: "INVALID_ARGS",
+            message: `无法解析的 WebVPN 地址: ${url}`,
+            action: "FIX_ARGS",
+          });
+        }
+        const data = original
+          ? { url: original, direction: "from_webvpn" as const }
+          : { url: toWebVpnUrl(url), direction: "to_webvpn" as const };
+        emitSuccess(data, { command: "webvpn.url", json: g.json }, (d) => d.url);
       } catch (err) {
         emitError(err, g.json);
       }

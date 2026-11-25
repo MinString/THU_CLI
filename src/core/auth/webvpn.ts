@@ -1,3 +1,4 @@
+import { createCipheriv, createDecipheriv } from "node:crypto";
 import { sm2 } from "sm-crypto";
 import * as cheerio from "cheerio";
 import type { Fetch } from "thu-learn-lib";
@@ -18,42 +19,53 @@ import { ThuError } from "../errors.js";
 
 export const WEBVPN_HOST = "https://webvpn.tsinghua.edu.cn";
 
-/** thu-info-app 的 HOST_MAP（关键几项）。 */
-export const KNOWN_HOST_KEYS: Record<string, string> = {
-  // 本科教务系统（课表/成绩的真正后端）
-  "zhjw.cic.tsinghua.edu.cn":
-    "77726476706e69737468656265737421eaff4b8b69336153301c9aa596522b20bc86e6e559a9b290",
-  // 教务管理/选课
-  "jxgl.cic.tsinghua.edu.cn":
-    "77726476706e69737468656265737421faef469069336153301c9aa596522b20e33c1eb39606919f",
-  "zhjwxk.cic.tsinghua.edu.cn":
-    "77726476706e69737468656265737421faef469069336153301c9aa596522b20e33c1eb39606919f",
-  // 信息门户（roamingToApp 在这里）
-  "info.tsinghua.edu.cn":
-    "77726476706e69737468656265737421f9f9479369247b59700f81b9991b2631506205de",
-  // 校园卡
-  "card.tsinghua.edu.cn":
-    "77726476706e69737468656265737421f5f4408e237e7c4377068ea48d546d303341e9882a",
-  // 网络学堂（可选，直连更快）
-  "learn.tsinghua.edu.cn":
-    "77726476706e69737468656265737421fcf2408e297e7c4377068ea48d546d30ca8cc97bcc",
-};
+/**
+ * WebVPN（wengine）hostKey = hex(IV) + hex(AES-128-CFB(host))，key = IV = "wrdvpnisthebest!"。
+ * 这就是 thu-info-app HOST_MAP 里那些串的来历（逐个核对过 zhjw/info/learn/jxgl/id），
+ * 所以任何校内域名都能现算，不用再维护白名单。
+ */
+const WENGINE_KEY = Buffer.from("wrdvpnisthebest!");
+const WENGINE_PREFIX = WENGINE_KEY.toString("hex");
+
+/** 算出某个校内域名的 WebVPN hostKey。 */
+export function webVpnHostKey(hostname: string): string {
+  const cipher = createCipheriv("aes-128-cfb", WENGINE_KEY, WENGINE_KEY);
+  const enc = Buffer.concat([cipher.update(hostname, "utf8"), cipher.final()]);
+  return WENGINE_PREFIX + enc.toString("hex");
+}
+
+/** hostKey → 域名（webVpnHostKey 的逆运算）；格式不对返回 null。 */
+export function decodeWebVpnHostKey(hostKey: string): string | null {
+  if (!/^[0-9a-f]+$/i.test(hostKey) || hostKey.length <= 32 || hostKey.length % 2 !== 0)
+    return null;
+  if (hostKey.slice(0, 32).toLowerCase() !== WENGINE_PREFIX) return null;
+  const decipher = createDecipheriv("aes-128-cfb", WENGINE_KEY, WENGINE_KEY);
+  const host = Buffer.concat([
+    decipher.update(Buffer.from(hostKey.slice(32), "hex")),
+    decipher.final(),
+  ]).toString("utf8");
+  return /^[a-z0-9.-]+$/i.test(host) ? host : null;
+}
+
+/** 只代理清华校内域名（WebVPN 也只放行这些）。 */
+export function isCampusHost(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return (
+    (h === "tsinghua.edu.cn" || h.endsWith(".tsinghua.edu.cn")) && h !== "webvpn.tsinghua.edu.cn"
+  );
+}
 
 /** WebVPN 反代内的统一身份认证端点（id 本身也走反代！）。 */
-const WEB_VPN_ID_HOST_KEY = "77726476706e69737468656265737421f9f30f8834396657761d88e29d51367bcfe7";
+const WEB_VPN_ID_HOST_KEY = webVpnHostKey("id.tsinghua.edu.cn");
 export const WEB_VPN_ID_FORM_BASE = `${WEBVPN_HOST}/https/${WEB_VPN_ID_HOST_KEY}/do/off/ui/auth/login/form/`;
 export const WEB_VPN_ID_LOGIN_CHECK = `${WEBVPN_HOST}/https/${WEB_VPN_ID_HOST_KEY}/do/off/ui/auth/login/check`;
 
 /** info 门户的应用漫游接口（换票给校内系统）。 */
-const INFO_HOST =
-  KNOWN_HOST_KEYS["info.tsinghua.edu.cn"] ??
-  "77726476706e69737468656265737421f9f9479369247b59700f81b9991b2631506205de";
+const INFO_HOST = webVpnHostKey("info.tsinghua.edu.cn");
 export const WEBVPN_ROAMING_URL = `${WEBVPN_HOST}/https/${INFO_HOST}/b/yyfw/vyyfwxx/info/portal_fg/common/onlineAppRedirect`;
 
 /** 教务课表 JSONP 接口（zhjw 反代）。 */
-const ZHJW_HOST_KEY =
-  KNOWN_HOST_KEYS["zhjw.cic.tsinghua.edu.cn"] ??
-  "77726476706e69737468656265737421eaff4b8b69336153301c9aa596522b20bc86e6e559a9b290";
+const ZHJW_HOST_KEY = webVpnHostKey("zhjw.cic.tsinghua.edu.cn");
 export const WEBVPN_JXRL_PREFIX = `${WEBVPN_HOST}/http/${ZHJW_HOST_KEY}/jxmh_out.do?m=bks_jxrl_all&p_start_date=`;
 /** 课表应用的 YYFWID（info 工作台"课表"应用）。 */
 export const YYFWID_KB = "287C0C6D90ABB364CD5FDF1495199962";
@@ -167,8 +179,8 @@ export async function establishWebVpnSession(params: {
 }
 
 /**
- * 把校内 URL 转成 WebVPN 反代 URL。
- * hostKey 白名单来自 thu-info-app 的 HOST_MAP。
+ * 把校内 URL 转成 WebVPN 反代 URL：`/{scheme}[-{port}]/{hostKey}{path}{query}`。
+ * 已经是 WebVPN 地址的原样返回。
  */
 export function toWebVpnUrl(originUrl: string): string {
   let url: URL;
@@ -183,17 +195,41 @@ export function toWebVpnUrl(originUrl: string): string {
       cause: err,
     });
   }
-  const key = KNOWN_HOST_KEYS[url.hostname];
-  if (!key) {
+  if (url.hostname === "webvpn.tsinghua.edu.cn") return url.href;
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
     throw new ThuError({
       code: "INVALID_ARGS",
-      message: `尚未收录 ${url.hostname} 的 WebVPN hostKey。`,
-      action: "REPORT_BUG",
-      hint: "可在 src/core/auth/webvpn.ts 的 KNOWN_HOST_KEYS 中补充。",
+      message: `WebVPN 只能代理 http/https 地址: ${originUrl}`,
+      action: "FIX_ARGS",
     });
   }
-  const scheme = url.protocol === "https:" ? "https" : "http";
-  return `${WEBVPN_HOST}/${scheme}/${key}${url.pathname}${url.search}`;
+  if (!isCampusHost(url.hostname)) {
+    throw new ThuError({
+      code: "INVALID_ARGS",
+      message: `${url.hostname} 不是清华校内域名，WebVPN 不代理。`,
+      action: "FIX_ARGS",
+      hint: "只支持 *.tsinghua.edu.cn。",
+    });
+  }
+  const scheme = url.protocol.slice(0, -1) + (url.port ? `-${url.port}` : "");
+  return `${WEBVPN_HOST}/${scheme}/${webVpnHostKey(url.hostname)}${url.pathname}${url.search}${url.hash}`;
+}
+
+/** WebVPN 反代 URL → 原始校内 URL；不是反代地址（或解不出来）返回 null。支持相对路径 `/https/<key>/…`。 */
+export function fromWebVpnUrl(proxied: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(proxied, WEBVPN_HOST);
+  } catch {
+    return null;
+  }
+  if (url.hostname !== "webvpn.tsinghua.edu.cn") return null;
+  const m = /^\/(https?)(?:-(\d+))?\/([0-9a-f]+)(\/.*)?$/i.exec(url.pathname);
+  if (!m) return null;
+  const host = decodeWebVpnHostKey(m[3] ?? "");
+  if (!host) return null;
+  const port = m[2] ? `:${m[2]}` : "";
+  return `${(m[1] ?? "https").toLowerCase()}://${host}${port}${m[4] ?? "/"}${url.search}${url.hash}`;
 }
 
 /**
@@ -296,4 +332,67 @@ export async function probeWebVpnSession(fetch: Fetch): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** 把文本里出现的 WebVPN 反代地址（绝对或 `/https/<key>/…` 相对形式）还原成原始校内地址。 */
+export function unproxyText(text: string): string {
+  return text.replace(
+    /(?:https:\/\/webvpn\.tsinghua\.edu\.cn)?\/(https?)(-\d+)?\/(77726476706e69737468656265737421[0-9a-f]+)(?=[/?#'"\s<>]|$)/gi,
+    (whole, scheme: string, port: string | undefined, key: string) => {
+      const host = decodeWebVpnHostKey(key);
+      return host ? `${scheme.toLowerCase()}://${host}${port ? `:${port.slice(1)}` : ""}` : whole;
+    },
+  );
+}
+
+function requestUrl(input: string | URL | Request): string {
+  return typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+}
+
+/** 让 Response 看起来像直连拿到的：url 与文本正文里的反代地址都还原成原始地址。 */
+function unproxyResponse(resp: Response): Response {
+  const original = fromWebVpnUrl(resp.url);
+  // 新建一个 Response 承载同一 body：原对象的 url 等属性可能不可改
+  const wrapped = new Response(resp.body, {
+    status: resp.status,
+    statusText: resp.statusText,
+    headers: resp.headers,
+  });
+  Object.defineProperty(wrapped, "url", { value: original ?? resp.url, configurable: true });
+  const rawText = wrapped.text.bind(wrapped);
+  const rawClone = wrapped.clone.bind(wrapped);
+  Object.defineProperty(wrapped, "text", {
+    value: async () => unproxyText(await rawText()),
+    configurable: true,
+  });
+  Object.defineProperty(wrapped, "clone", {
+    value: () => {
+      const c = rawClone();
+      Object.defineProperty(c, "url", { value: wrapped.url, configurable: true });
+      return unproxyResponse(c);
+    },
+    configurable: true,
+  });
+  return wrapped;
+}
+
+/**
+ * 把一个 fetch 包成「经 WebVPN 访问」的 fetch：
+ * - 请求的 *.tsinghua.edu.cn 地址自动改写成反代地址（其它地址原样）
+ * - 响应的 url、text() 里的反代地址还原成原始地址，
+ *   这样 roamWithCheckSingle 的 isSolved / ticket 正则、各 adapter 的 URL 判断都不用改。
+ * arrayBuffer()/json() 不做改写（GBK 页面、JSON 接口里一般不含需要跟随的地址）。
+ */
+export function createWebVpnFetch(base: Fetch): Fetch {
+  return async (input, init) => {
+    const url = requestUrl(input);
+    let target = url;
+    try {
+      if (isCampusHost(new URL(url).hostname)) target = toWebVpnUrl(url);
+    } catch {
+      /* 相对地址等：原样交给底层 */
+    }
+    const resp = await base(input instanceof Request ? new Request(target, input) : target, init);
+    return unproxyResponse(resp);
+  };
 }
