@@ -199,3 +199,12 @@ describe("resolveCallbackUrl", () => {
     );
   });
 });
+
+describe("extractSmrzParams 已登录页", () => {
+  it("免密页不报改版，而是 AUTH_REQUIRED", async () => {
+    const { extractSmrzParams } = await import("../../src/core/auth/smrz.js");
+    expect(() => extractSmrzParams('<form action="/do/off/ui/auth/login/checkSingle">')).toThrow(
+      /仍有效/,
+    );
+  });
+});

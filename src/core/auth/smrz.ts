@@ -48,6 +48,15 @@ function parseHidden(html: string, id: string): string | null {
 export function extractSmrzParams(loginPageHtml: string): { appId: string; seq: string } {
   const appId = parseHidden(loginPageHtml, "SMRZAppid");
   const seq = parseHidden(loginPageHtml, "SMRZSeq"); // seq 允许为空
+  if (appId === null && loginPageHtml.includes("checkSingle")) {
+    // 带着有效 id 会话请求时，学校只给免密页（不是改版）
+    throw new ThuError({
+      code: "AUTH_REQUIRED",
+      message: "统一身份认证会话仍有效，登录页没有给出扫码参数。",
+      action: "ASK_USER_LOGIN",
+      hint: "已经登录了，可以直接用；要重新扫码请先 `thu auth logout`。",
+    });
+  }
   if (appId === null) {
     throw new ThuError({
       code: "UPSTREAM_CHANGED",

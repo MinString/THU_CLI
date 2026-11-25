@@ -226,7 +226,7 @@ export async function loginLearnWithQrCode(params: {
   const deviceName = `thu-cli@${process.env.HOSTNAME ?? "localhost"}`;
 
   const helper = new Learn2018Helper({
-    cookieJar: existing ? cloneJar(existing.learnJar) : {},
+    cookieJar: withoutIdCookies(existing?.learnJar),
   });
   const fetch: Fetch = (url, init) => helper.fetchWithSession(url, init);
 
@@ -300,6 +300,19 @@ export async function completeLoginFromIdSession(params: {
   clearCache(); // 新登录（可能换了账号）→ 旧缓存作废
   await saveSession(session, params.opts);
   return session;
+}
+
+/**
+ * 扫码登录要一张「全新的」id 登录页：带着仍有效的 id 会话去请求，学校只返回 checkSingle 免密页，
+ * 页面里没有 SMRZAppid（2026-11-25 实测：已登录时报「可能已改版」）。所以去掉 id 域 cookie，其它域保留。
+ */
+export function withoutIdCookies(jar: CookieJar | undefined): CookieJar {
+  const out = jar ? cloneJar(jar) : {};
+  for (const host of Object.keys(out)) {
+    // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+    if (host === "id.tsinghua.edu.cn" || host.endsWith(".id.tsinghua.edu.cn")) delete out[host];
+  }
+  return out;
 }
 
 /** 从 cookie jar 里取统一认证用户名（id.tsinghua.edu.cn 的 TSINGHUAUSERID）。 */

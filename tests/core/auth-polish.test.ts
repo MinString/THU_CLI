@@ -89,3 +89,13 @@ describe("坏的会话文件不挡登录", () => {
     fs.rmSync(d, { recursive: true, force: true });
   });
 });
+
+describe("withoutIdCookies（扫码登录要新 id 会话）", () => {
+  it("只去掉 id 域，其它域保留且不改原对象", async () => {
+    const { withoutIdCookies } = await import("../../src/core/auth/helper-factory.js");
+    const jar = { "id.tsinghua.edu.cn": { JSESSIONID: "a" }, "learn.tsinghua.edu.cn": { X: "1" } };
+    expect(withoutIdCookies(jar)).toEqual({ "learn.tsinghua.edu.cn": { X: "1" } });
+    expect(jar["id.tsinghua.edu.cn"]).toBeDefined();
+    expect(withoutIdCookies(undefined)).toEqual({});
+  });
+});
