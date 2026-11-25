@@ -42,7 +42,7 @@ export function registerLearnCommands(program: Command): void {
   learn
     .command("courses")
     .description("课程列表")
-    .option("--semester <id>", "学期 id（默认当前学期）")
+    .option("--semester <id>", "学期 id（如 2026-2027-1）、current（默认）或 all（所有学期）")
     .action(async (opts: CoursesOpts, cmd) => {
       const g = cmd.optsWithGlobals() as GlobalOpts;
       try {

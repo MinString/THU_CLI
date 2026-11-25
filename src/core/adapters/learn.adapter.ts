@@ -209,8 +209,12 @@ export class LearnAdapter {
   }
 
   private async listCoursesUncached(semesterId?: string): Promise<NormalizedCourse[]> {
+    if (semesterId === "all") return this.listAllSemesterCourses();
     try {
-      const semester = semesterId ?? (await this.helper.getCurrentSemester()).id;
+      const semester =
+        semesterId === undefined || semesterId === "current"
+          ? (await this.helper.getCurrentSemester()).id
+          : semesterId;
       const courses = await this.helper.getCourseList(semester, CourseType.STUDENT);
       return courses.map((c) => ({
         id: c.id,
@@ -223,6 +227,34 @@ export class LearnAdapter {
     } catch (err) {
       throw mapLearnError(err, "courses");
     }
+  }
+
+  /**
+   * 所有学期的课程（新学期在前）。逐个学期串行请求，避免一次并发十几个请求触发风控；
+   * 某个学期失败就跳过，全部失败才报错。
+   */
+  private async listAllSemesterCourses(): Promise<NormalizedCourse[]> {
+    let ids: string[];
+    try {
+      ids = [...new Set(await this.helper.getSemesterIdList())].sort().reverse();
+    } catch (err) {
+      throw mapLearnError(err, "courses");
+    }
+    const out: NormalizedCourse[] = [];
+    let lastErr: unknown;
+    let okCount = 0;
+    for (const id of ids) {
+      try {
+        out.push(...(await this.listCoursesUncached(id)));
+        okCount++;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    if (okCount === 0 && lastErr !== undefined) {
+      throw lastErr instanceof Error ? lastErr : mapLearnError(lastErr, "courses");
+    }
+    return out;
   }
 
   /** 一次拉全部课程的作业（并行，失败降级为部分结果）。 */

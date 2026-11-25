@@ -1,4 +1,5 @@
 import { ThuError } from "../errors.js";
+import { requireCampus } from "../network.js";
 import iconv from "iconv-lite";
 import type { Fetch } from "thu-learn-lib";
 
@@ -408,6 +409,7 @@ export async function fetchClassroomState(params: {
   building: string;
   week: number;
 }): Promise<ClassroomWeek[]> {
+  await requireCampus("空教室");
   const roam = await roamWithCheckSingle({
     fetch: params.fetch,
     fingerPrint: params.fingerPrint,

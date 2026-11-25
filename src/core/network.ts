@@ -26,7 +26,8 @@ const PROBE_TTL_OFF_MS = 30_000;
 const PROBE_TIMEOUT_MS = 2_000;
 
 export function getNetworkMode(): NetworkMode {
-  const v = getConfigValue("network_mode");
+  // 配置优先；THU_NETWORK_MODE 只在未配置时生效（测试用，避免单测去探测真实网络）
+  const v = getConfigValue("network_mode") ?? process.env.THU_NETWORK_MODE;
   return v === "campus" || v === "webvpn" ? v : "auto";
 }
 
@@ -134,5 +135,22 @@ export async function classifyNetworkError(err: unknown): Promise<ThuError | nul
     action: "RETRY_LATER",
     hint: "校园网是通的，可能是该服务临时故障，稍后重试。",
     cause: err,
+  });
+}
+
+/**
+ * 只能在校园网内使用的功能（校园卡、电费、图书馆、空教室：WebVPN 暂不支持）。
+ * 校外时直接给出明确提示，而不是等请求超时再报一个看不懂的网络错误。
+ */
+export async function requireCampus(service: string): Promise<void> {
+  if (!(await isOffCampus())) return;
+  throw new ThuError({
+    code: "NETWORK_OFF_CAMPUS",
+    message: `「${service}」需要在校园网环境下使用（当前判断不在校内）。`,
+    action: "CHECK_NETWORK",
+    hint:
+      getNetworkMode() === "webvpn"
+        ? "该功能暂不支持 WebVPN；回到校内后可 `thu config unset network_mode`。"
+        : "请连接校园网后重试；若其实在校内，可 `thu net probe --force` 重新检测。",
   });
 }

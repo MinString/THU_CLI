@@ -14,6 +14,7 @@
  *     头 PrimoAuthorization: Bearer <jwt>，同时要带上面链路留下的 discover 会话 cookie
  */
 import { TTL, withCache } from "../cache.js";
+import { requireCampus } from "../network.js";
 import { ThuError } from "../errors.js";
 import { ID_CHECK_SINGLE, roamWithCheckSingle } from "../auth/zhjw-roam.js";
 
@@ -275,6 +276,7 @@ async function fetchLoansUncached(
 export async function fetchLibraryLoans(
   params: LibrarySessionParams & { type?: "active" | "history"; max?: number },
 ): Promise<LibraryLoan[]> {
+  await requireCampus("图书馆借阅");
   const type = params.type ?? "active";
   const max = params.max ?? (type === "active" ? 200 : 100);
   const items = await withCache("life.library_loans", { type, max }, TTL.MEDIUM, () =>
@@ -350,6 +352,7 @@ export function parseSeatBookingsHtml(html: string): SeatBooking[] | null {
 
 /** 座位预约记录（最近一页，最新在前）。 */
 export async function fetchSeatBookings(params: LibrarySessionParams): Promise<SeatBooking[]> {
+  await requireCampus("图书馆座位预约");
   return withCache("life.seat_bookings", {}, TTL.FAST, async () => {
     await roamWithCheckSingle({
       fetch: params.fetch,

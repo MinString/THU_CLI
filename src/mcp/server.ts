@@ -86,9 +86,13 @@ export function createServer(): McpServer {
     "thu_learn_courses",
     {
       title: "网络学堂课程列表",
-      description: "获取当前学期的课程列表（课程 id、名称、教师、时间地点）。",
+      description:
+        "获取课程列表（课程 id、名称、教师、时间地点）；默认当前学期，semester=all 取所有学期。",
       inputSchema: {
-        semester: z.string().optional().describe("学期 id，如 2026-2027-1；默认当前学期"),
+        semester: z
+          .string()
+          .optional()
+          .describe("学期 id（如 2026-2027-1）、current（默认）或 all（所有学期）"),
       },
     },
     async ({ semester }) => {

@@ -114,6 +114,7 @@ export async function fetchJieliDevices(buildingId: string): Promise<WasherDevic
 // ---------- 宿舍电费 ----------
 
 import type { Fetch } from "thu-learn-lib";
+import { requireCampus } from "../network.js";
 import { roamWithCheckSingle } from "../auth/zhjw-roam.js";
 import { ThuError } from "../errors.js";
 import { TTL, withCache } from "../cache.js";
@@ -498,11 +499,13 @@ async function fetchCardTransactionsUncached(params: {
 
 /** fetchEleBalance（带 life.elec 缓存）。 */
 export async function fetchEleBalance(params: SessionParams): Promise<EleBalance> {
+  await requireCampus("电费");
   return withCache("life.elec", {}, TTL.FAST, () => fetchEleBalanceUncached(params));
 }
 
 /** fetchCardBalance（带 life.card 缓存）。 */
 export async function fetchCardBalance(params: SessionParams): Promise<CardBalance> {
+  await requireCampus("校园卡");
   return withCache("life.card", {}, TTL.FAST, () => fetchCardBalanceUncached(params));
 }
 
@@ -510,6 +513,7 @@ export async function fetchCardBalance(params: SessionParams): Promise<CardBalan
 export async function fetchCardTransactions(
   params: SessionParams & { days?: number | undefined; pageSize?: number | undefined },
 ): Promise<{ items: CardTxItem[]; summary: CardTxSummary }> {
+  await requireCampus("校园卡");
   return withCache("life.card_tx", { days: params.days, pageSize: params.pageSize }, TTL.FAST, () =>
     fetchCardTransactionsUncached(params),
   );
@@ -625,6 +629,7 @@ async function fetchElePayRecordsUncached(
 export async function fetchElePayRecords(
   params: SessionParams & { maxPages?: number | undefined },
 ): Promise<ElePayRecord[]> {
+  await requireCampus("电费");
   return withCache("life.elec_history", { maxPages: params.maxPages }, TTL.FAST, () =>
     fetchElePayRecordsUncached(params),
   );
@@ -695,6 +700,7 @@ export function normalizeSeatAreas(
 export async function fetchLibrarySeats(
   params: SessionParams & { find?: string | undefined; date?: Date | undefined },
 ): Promise<LibrarySeatArea[]> {
+  await requireCampus("图书馆座位");
   await roamWithCheckSingle({
     fetch: params.fetch,
     fingerPrint: params.fingerPrint,

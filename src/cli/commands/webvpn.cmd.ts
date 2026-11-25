@@ -1,7 +1,7 @@
 import type { Command } from "commander";
 import { loadSession } from "../../core/auth/session-store.js";
 import { tryEstablishWebVpn } from "../../core/auth/helper-factory.js";
-import { toWebVpnUrl, fetchScheduleViaWebVpn } from "../../core/auth/webvpn.js";
+import { toWebVpnUrl, fetchScheduleViaWebVpn, probeWebVpnSession } from "../../core/auth/webvpn.js";
 import { Learn2018Helper } from "thu-learn-lib";
 import { ThuError } from "../../core/errors.js";
 import { emitError, emitSuccess } from "../output.js";
@@ -17,13 +17,21 @@ export function registerWebVpnCommands(program: Command): void {
       try {
         const session = await loadSession();
         const ticket = session?.learnJar["webvpn.tsinghua.edu.cn"]?.wengine_vpn_ticket;
+        // 有 ticket 再联网探活：过期的 ticket 也会留在本地
+        let valid = false;
+        if (ticket) {
+          const helper = new Learn2018Helper({ cookieJar: structuredClone(session.learnJar) });
+          valid = await probeWebVpnSession((u, i) => helper.fetchWithSession(u, i));
+        }
         emitSuccess(
-          { established: Boolean(ticket) },
+          { established: valid, ticket_present: Boolean(ticket) },
           { command: "webvpn.status", json: g.json },
           (d) =>
             d.established
-              ? "WebVPN 会话已建立。"
-              : "WebVPN 会话未建立（运行 `thu webvpn login`）。",
+              ? "WebVPN 会话有效。"
+              : d.ticket_present
+                ? "WebVPN 会话已过期（运行 `thu webvpn login` 重新建立）。"
+                : "WebVPN 会话未建立（运行 `thu webvpn login`）。",
         );
       } catch (err) {
         emitError(err, g.json);

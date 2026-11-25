@@ -1,6 +1,9 @@
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+
+// setup.ts 默认 THU_NETWORK_MODE=campus；这里要测 auto 探测本身
+delete process.env.THU_NETWORK_MODE;
 import { ThuError } from "../../src/core/errors.js";
 import { classifyNetworkError, isNetworkError, probeCampus } from "../../src/core/network.js";
 import { saveConfig } from "../../src/core/config.js";

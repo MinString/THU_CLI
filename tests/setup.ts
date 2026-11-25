@@ -10,3 +10,4 @@ import * as path from "node:path";
 process.env.XDG_STATE_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "thu-test-state-"));
 process.env.XDG_CONFIG_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "thu-test-config-"));
 process.env.THU_NO_CACHE = "1";
+process.env.THU_NETWORK_MODE = "campus"; // 单测不要去探测真实网络（network.test 自己清掉）

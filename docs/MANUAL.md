@@ -71,7 +71,7 @@ thu auth logout               # 清除本地会话
 
 | 命令                                                               | 说明                                                                               |
 | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
-| `learn courses`                                                    | 课程列表（id/名称/教师/时间地点）                                                  |
+| `learn courses [--semester <id>                                    | current                                                                            | all]` | 课程列表（id/名称/教师/时间地点）；`all` 逐个学期拉取，新学期在前 |
 | `learn hw`                                                         | 作业列表；`--unsubmitted` `--due-within 7` `--course <id>` `--summary`（分桶统计） |
 | `learn notices --unread`                                           | 公告（`--since` 日期过滤）；正文自动 HTML→纯文本                                   |
 | `learn files --course <id>`                                        | 课件列表（一次请求全部）                                                           |
@@ -146,8 +146,14 @@ thu config set network_mode webvpn      # 在校外时
 - `campus`：认定在校内，不探测
 - `webvpn`：认定在校外
 
-在校外（`webvpn`，或 `auto` 判断连不上）时，`info schedule` 只走 WebVPN 通道（需先 `thu webvpn login`），
-不再去直连教务。其它校内命令目前**不会**改走 WebVPN，网络失败时按下表报错：
+在校外（`webvpn`，或 `auto` 判断连不上）时：
+
+- `info schedule`、`info grades` 只走 WebVPN 通道（需要有效的 WebVPN 会话：密码登录会自动建立，
+  Passkey / 扫码登录不会，需另跑 `thu webvpn login`；`thu webvpn status` 会联网确认会话是否真的有效）
+- `life card`、`life elec`、`life library`、`info classroom` **只能在校园网内使用**，校外直接报
+  `NETWORK_OFF_CAMPUS`（exit 4），消息里会写明是哪个功能，不会再去发请求
+
+其它网络失败按下表报错：
 
 | 情况                         | 错误码               | 退出码 |
 | ---------------------------- | -------------------- | ------ |

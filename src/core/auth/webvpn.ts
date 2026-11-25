@@ -211,6 +211,12 @@ export async function fetchScheduleViaWebVpn(params: {
   const { fetch } = params;
   const yyfwid = params.yyfwid ?? YYFWID_KB;
 
+  await roamZhjwViaWebVpn(fetch, yyfwid);
+  return fetchJxrl(fetch, params.semesterStart, params.semesterEnd);
+}
+
+/** 在 WebVPN 反代内经 info 漫游建立 zhjw 会话。 */
+async function roamZhjwViaWebVpn(fetch: Fetch, yyfwid: string): Promise<void> {
   // 1. info 漫游接口拿 roamingurl（JSON）
   const roamResp = await fetch(`${WEBVPN_ROAMING_URL}?yyfwid=${yyfwid}&machine=p`);
   const roamText = await roamResp.text();
@@ -233,9 +239,15 @@ export async function fetchScheduleViaWebVpn(params: {
   // roamingurl 可能是相对 info 域的完整 URL，转成反代 URL
   const roamTarget = toWebVpnUrl(roamingUrl);
   await fetch(roamTarget, { redirect: "follow" });
+}
 
+async function fetchJxrl(
+  fetch: Fetch,
+  semesterStart: string,
+  semesterEnd: string,
+): Promise<string> {
   // 2. 抓课表 JSONP（zhjw 反代）
-  const jxrlUrl = `${WEBVPN_JXRL_PREFIX}${params.semesterStart}&p_end_date=${params.semesterEnd}&jsoncallback=m`;
+  const jxrlUrl = `${WEBVPN_JXRL_PREFIX}${semesterStart}&p_end_date=${semesterEnd}&jsoncallback=m`;
   const resp = await fetch(jxrlUrl);
   const text = await resp.text();
   if (text.includes("登陆超时") || text.includes("用户登陆超时")) {
@@ -247,4 +259,41 @@ export async function fetchScheduleViaWebVpn(params: {
     });
   }
   return text;
+}
+
+/** zhjw 成绩页的 WebVPN 反代地址（thu-info-app GET_BKS_REPORT_URL 同款，zhjw 用 /http/）。 */
+export const WEBVPN_REPORT_URL = `${WEBVPN_HOST}/http/${ZHJW_HOST_KEY}/cj.cjCjbAll.do?m=bks_cjdcx&cjdlx=zw&flag=di1`;
+
+/**
+ * 校外经 WebVPN 取成绩页（GBK HTML，返回解码后的文本，交给 parseReportHtml）。
+ * 前提：`thu webvpn login` 建立过 WebVPN 会话（密码登录时会自动建立）。
+ */
+export async function fetchGradesHtmlViaWebVpn(params: { fetch: Fetch }): Promise<string> {
+  const { fetch } = params;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await roamZhjwViaWebVpn(fetch, YYFWID_KB);
+    const resp = await fetch(WEBVPN_REPORT_URL, { redirect: "follow" });
+    const html = new TextDecoder("gbk").decode(Buffer.from(await resp.arrayBuffer()));
+    if (html.includes("cellspacing") && !html.includes("登陆超时")) return html;
+  }
+  throw new ThuError({
+    code: "AUTH_REQUIRED",
+    message: "经 WebVPN 打开成绩页失败（教务会话未建立）。",
+    action: "ASK_USER_LOGIN",
+    hint: "请运行 `thu webvpn login` 重新建立 WebVPN 会话后重试。",
+  });
+}
+
+/**
+ * WebVPN 会话探活（只读）：请求 info 漫游接口，能拿到 roamingurl 才算真的可用。
+ * 只看 wengine_vpn_ticket cookie 在不在是不够的——过期的 ticket 还留在 jar 里。
+ */
+export async function probeWebVpnSession(fetch: Fetch): Promise<boolean> {
+  try {
+    const resp = await fetch(`${WEBVPN_ROAMING_URL}?yyfwid=${YYFWID_KB}&machine=p`);
+    const json = JSON.parse(await resp.text()) as { object?: { roamingurl?: unknown } };
+    return typeof json.object?.roamingurl === "string" && json.object.roamingurl !== "";
+  } catch {
+    return false;
+  }
 }

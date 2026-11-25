@@ -3,8 +3,8 @@ import { TTL, withCache } from "../cache.js";
 import { isNetworkError, isOffCampus } from "../network.js";
 import type { Learn2018Helper } from "thu-learn-lib";
 import { loadSession } from "../auth/session-store.js";
-import { fetchScheduleViaWebVpn } from "../auth/webvpn.js";
-import { fetchPortalSchedule, fetchPortalGrades } from "../auth/zhjw-roam.js";
+import { fetchGradesHtmlViaWebVpn, fetchScheduleViaWebVpn } from "../auth/webvpn.js";
+import { fetchPortalSchedule, fetchPortalGrades, parseReportHtml } from "../auth/zhjw-roam.js";
 import { weeksInclude } from "./schedule-parse.js";
 
 /**
@@ -299,6 +299,22 @@ export class InfoAdapter {
         action: "ASK_USER_LOGIN",
         hint: "请运行 `thu auth login`。",
       });
+    }
+    if (await isOffCampus()) {
+      try {
+        return parseReportHtml(
+          await fetchGradesHtmlViaWebVpn({ fetch: (u, i) => this.helper.fetchWithSession(u, i) }),
+        );
+      } catch (err) {
+        if (err instanceof ThuError) throw err;
+        throw new ThuError({
+          code: "NETWORK_OFF_CAMPUS",
+          message: `当前不在校园网内，WebVPN 也没取到成绩（${err instanceof Error ? err.message : String(err)}）。`,
+          action: "CHECK_NETWORK",
+          hint: "连接校园网后重试；或先 `thu webvpn login` 建立 WebVPN 会话。",
+          cause: err,
+        });
+      }
     }
     return fetchPortalGrades({
       fetch: (u, i) => this.helper.fetchWithSession(u, i),
