@@ -77,10 +77,15 @@ thu auth login        # 或在仓库内 ./bin/thu auth login
 ## 实名认证扫码协议
 
 `/api/identity/identityVerification_for_login?mode=mode_Login&appId=…&seq=…` 取二维码内容
-→ 终端渲染 ASCII 二维码 → 每 2s `POST /api/identity/check`（最多 120 次 / 4 分钟）
-→ `object` 非 0 即回调 URL → helper 静默漫游进 learn。
+→ 终端渲染 ASCII 二维码 → 每 2s `POST /api/identity/check`
+→ `object` 非 0 即回调 URL（可能是相对路径，按 id 域补全）→ 带 fingerPrint 走 checkSingle 漫游进 learn。
+
+- 二维码实测**约 2 分 45 秒**就被服务端判为失效，出码后要尽快扫。
+- 学号从 id 域的 `TSINGHUAUSERID` cookie 取得，所以扫码登录后同样会询问开启 Passkey。
+- 已登录时再扫码：登录页会只返回免密页、没有扫码参数，所以扫码流程会去掉 id 域 cookie 重新申请。
 
 ## 验收状态
 
-- 61 tests / typecheck / eslint / prettier 全绿，GitHub Actions CI 通过
-- 真实环境已验证：密码登录 + 会话持久化 + Passkey 无密码登录（计数器 1→2 递增）
+- `npm run verify`（typecheck / eslint / prettier / vitest）全绿，GitHub Actions CI 通过
+- 真实环境已验证（截至 2026-11-25）：密码 + 二次认证、实名扫码、Passkey（计数器递增）三种方式均可登录；
+  会话持久化、损坏会话文件不挡登录、已登录时再扫码

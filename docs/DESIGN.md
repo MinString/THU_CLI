@@ -1,3 +1,8 @@
+> **说明（2026-11-25）**：这是项目启动时的原始设计文档快照，保留作参考，**不再随实现更新**。
+> 实际命令与行为以 [MANUAL.md](MANUAL.md) / [AGENT.md](../AGENT.md) 为准，开发进度以根目录 [thu_cli.md](../thu_cli.md) 的路线图为准。
+> 主要出入：没有 vendor thu-info-lib（按其接口自行实现漫游链）、bin 用 tsx 运行、会话寿命约 1 小时而非 2 小时、
+> 图书馆 / 电费明细 / brief / 缓存 / WebVPN 自动路由等为后续新增。
+
 # THU-CLI 架构设计与 Phase 1 开发指导文档（Agent-First 规范）
 
 本文档汇总清华一站式 CLI 工具（暂称 `thu`）的定位、上游接口复用策略、命令树契约、面向 AI Agent 的 I/O 协议，以及优先落地的认证模块（`auth`）与 Phase 1 核心实现骨架，可直接作为项目根目录下的 `docs/DESIGN.md` 或 AI Coding Agent 的上下文规范。

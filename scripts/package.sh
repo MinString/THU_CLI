@@ -19,10 +19,7 @@ VERSION=$(node -p "require('./package.json').version")
 
 mkdir -p "$OUT"
 
-if [[ ! -f dist/cli/index.js ]]; then
-  echo "==> 构建（npm run build）…"
-  npm run build >/dev/null
-fi
+# 不需要构建：bin/thu 用 node_modules 里的 tsx 直接跑源码（tsup 单文件产物有动态 require 问题，跑不了）
 echo "==> 版本: $VERSION"
 
 gen_mcp() {
@@ -30,8 +27,8 @@ gen_mcp() {
 {
   "mcpServers": {
     "thu": {
-      "command": "node",
-      "args": ["$ROOT/dist/cli/index.js", "mcp", "serve"],
+      "command": "$ROOT/bin/thu",
+      "args": ["mcp", "serve"],
       "env": {}
     }
   }
@@ -50,7 +47,7 @@ gen_skill() {
   cat > "$SKILL_DIR/SKILL.md" <<'SKILLEOF'
 ---
 name: thu-cli
-description: 清华校内信息一站式 CLI（课表/成绩/校园卡/电费/洗衣机/空教室/作业/公告）。查询学生教务数据、校园卡余额流水、宿舍电费、洗衣机状态时使用。
+description: 清华校内信息一站式 CLI（课表/成绩/空教室/作业/公告/校园卡/电费/图书馆/洗衣机/校园网）。查询学生教务数据、校园卡余额流水、宿舍电费、图书馆借阅与座位、洗衣机状态时使用。
 ---
 
 # THU-CLI Skill
@@ -59,25 +56,29 @@ Agent-First 的清华校园 CLI。所有命令非 TTY 下输出 JSON 信封 {ok,
 
 ## 前置
 
-1. 确认登录：`thu auth status --json`，`learn: valid` 才能查教务/卡/电费。
+1. 确认登录：`thu auth status --json`。`learn` 管网络学堂，`id` 管教务/校园卡/电费/图书馆，两者都 `valid` 时 `authenticated` 为 true；
+   `unreachable` 是网络问题，不要叫人重新登录。
    未登录时提醒用户在终端运行 `thu auth login --passkey`（需 TTY，Agent 不可代输）。
-2. 会话约 2 小时过期；命令报 AUTH_REQUIRED 时提醒重新登录。
+2. `id` 会话闲置约 1 小时就可能失效；命令报 AUTH_REQUIRED（exit 3）时停止重试，提醒用户重新登录。
 
 ## 常用查询（Agent 首选）
 
-- 今日概况：`thu brief --json`（课程+作业紧迫度+公告+校园网，一次拿全）
+- 今日概况：`thu brief --json`（课程+作业紧迫度+公告+图书馆到期+校园网，一次拿全）
 - 作业：`thu learn hw --unsubmitted --summary --json`
 - 课表：`thu info schedule --json`
 - 成绩/GPA：`thu info grades --summary --json`；明细 `thu info grades --json`
 - 空教室：`thu info classroom --building 六教 --json`
 - 校园卡：`thu life card balance --json` / `thu life card tx --days 7 --json`
 - 电费：`thu life elec balance --json`
+- 电费充值明细：`thu life elec history --json`
+- 图书馆：`thu life library loans --due-within 7 --json` / `thu life library seats --find 北馆 --available --json`
 - 洗衣机：`thu life washer status --find 紫荆6 --json`（免登录）
 
 ## 注意
 
 - 错误信封的 error.action 字段给出下一步建议，可直接照做
-- 本 CLI 只读（挂失/充值等写操作未提供）
+- 除 `net login/logout`（必须带 `--confirm`，需人在终端输密码）外全部只读；挂失、充值、续借、预约座位都未提供
+- 校外：课表/成绩/空教室自动走 WebVPN；报 exit 4 且提到「出口 IP 变化」是网络问题，不要叫人重新登录
 - 完整接口参考见本目录 MANUAL.md
 SKILLEOF
 
@@ -87,10 +88,10 @@ if command -v thu >/dev/null 2>&1; then
   exec thu "$@"
 fi
 DIR="$(cd "$(dirname "$0")/../../.." && pwd)"
-if [[ -f "$DIR/dist/cli/index.js" ]]; then
-  exec node "$DIR/dist/cli/index.js" "$@"
+if [[ -x "$DIR/bin/thu" ]]; then
+  exec "$DIR/bin/thu" "$@"
 fi
-echo "thu 未安装且未找到本地构建产物。请在 THU_CLI 仓库运行 npm run build。" >&2
+echo "thu 未安装：请在 THU_CLI 仓库里 npm ci 后执行 ln -sf \"\$(pwd)/bin/thu\" ~/.local/bin/thu" >&2
 exit 2
 WRAPEOF
   chmod +x "$SKILL_DIR/scripts/thu"

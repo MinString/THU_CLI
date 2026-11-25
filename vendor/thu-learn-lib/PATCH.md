@@ -19,15 +19,15 @@
 6. `src/index.ts` — 新增 `getFetch()`：暴露内部带 cookie 的 fetch，供 CLI 侧的
    实名认证扫码 / Passkey 等带外认证流程复用同一会话。
 
-6. `src/index.ts` — 抽出 `#finishIdLogin(resp)` 公共尾部（二次认证 hook → ticket → 漫游 → CSRF 探活），
+7. `src/index.ts` — 抽出 `#finishIdLogin(resp)` 公共尾部（二次认证 hook → ticket → 漫游 → CSRF 探活），
    新增 `loginWithPasskey()`（i_pass 提交 SM2(用户名)，学校侧约定）与 `resumeLoginFromUrl()`（实名扫码回调收尾）。
-7. `src/index.ts` — 新增 `fetchWithSession(url, init)` 暴露内部 cookie fetch（二维码/WebAuthn 需共享会话）；
+8. `src/index.ts` — 新增 `fetchWithSession(url, init)` 暴露内部 cookie fetch（二维码/WebAuthn 需共享会话）；
    并 `export * from './urls'` 供外部取 `ID_LOGIN` 等入口 URL。
 
 ## 同步上游流程
 ```bash
 git clone --depth 1 https://github.com/Harry-Chen/thu-learn-lib.git /tmp/tll
-# 重新应用上述 4 处补丁，然后：
+# 重新应用上述 8 处补丁，然后：
 cd vendor/thu-learn-lib && npm install && npx tsdown
 cd ../.. && rm -rf node_modules/thu-learn-lib && npm install && npm run verify
 ```

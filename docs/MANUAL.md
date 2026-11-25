@@ -119,7 +119,7 @@ Passkey 不需要「刷新」：重新登录不会重新注册，签名计数自
 | 命令                                                                         | 说明                                                                                                                 |
 | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | `learn courses [--semester <id>]`                                            | 课程列表（id / 名称 / 教师 / 时间地点）；`<id>` 可为 `2026-2027-1`、`current`（默认）、`all`（所有学期，新学期在前） |
-| `learn hw [--unsubmitted] [--due-within N] [--course <id>] [--summary]`      | 作业列表；`--summary` 只输出分桶统计（未交 / 逾期 / 今天 / 3 天内）                                                  |
+| `learn hw [--unsubmitted] [--due-within N] [--course <id>] [--summary]`      | 作业列表；`--summary` 只输出分桶统计（未交 / 逾期 / 今天 / 3 天内 / 7 天内）                                         |
 | `learn notices [--unread] [--since YYYY-MM-DD] [--course <id>]`              | 公告；正文自动 HTML→纯文本（保留图片链接）                                                                           |
 | `learn files --course <id>`                                                  | 课件列表（一次请求拿全部分类）                                                                                       |
 | `learn download <file-id> --out <dir> [--course <id>]`                       | 下载单个课件；自动补扩展名、校验字节数；带 `--course` 定位更快                                                       |

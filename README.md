@@ -18,7 +18,7 @@
 | **life**   | `washer buildings/status`                                                                                          | 不需要     |
 | **net**    | `status`、`probe`                                                                                                  | 不需要     |
 | **net**    | `login`、`logout`（写操作，需 `--confirm`）                                                                        | 校园网账号 |
-| **brief**  | 今日简报（课程 + 作业紧迫度 + 公告 + 校园网）                                                                      | 需要       |
+| **brief**  | 今日简报（课程 + 作业紧迫度 + 公告 + 图书馆到期 + 校园网）                                                         | 需要       |
 | **webvpn** | `status`、`login`、`url`                                                                                           | —          |
 | **config** | `get`、`set`、`unset`                                                                                              | —          |
 | **mcp**    | `serve`（21 个只读工具）                                                                                           | —          |
@@ -48,7 +48,8 @@ thu life card balance
 thu life washer status --find 紫荆6 --available
 ```
 
-一次登录后约 2 小时内，教务、校园卡、电费都免密可用；过期后命令返回 exit 3，重新登录即可。
+登录后教务、校园卡、电费、图书馆都免密可用；统一身份认证会话闲置约 1 小时就可能失效（实测 1–2 小时不等），
+过期后命令返回 exit 3，`thu auth login --passkey` 重新登录即可。
 
 ## 核心约定
 
