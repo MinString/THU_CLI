@@ -249,18 +249,51 @@ export async function loginLearnWithQrCode(params: {
         }
       : {}),
   });
-  // 回调已建立 ID 会话，用 vendor 的静默通道漫游进 learn
-  await helper.login();
-  await helper.getSemesterIdList(); // 探活
-
-  // 扫码流程不经过用户名输入；id 会话的 TSINGHUAUSERID cookie 就是学号（实测 10 位数字，与密码登录的用户名一致）
-  const username = usernameFromJar(helper.getCookieJar()) ?? existing?.username;
-  const session: StoredSession = {
-    version: 1,
-    ...(username ? { username } : {}),
+  return completeLoginFromIdSession({
+    helper,
+    existingUsername: existing?.username,
     fingerPrint,
     fingerGenPrint,
     fingerGenPrint3,
+    opts: params.opts,
+  });
+}
+
+/**
+ * id 会话已认证（扫码回调之后）→ 走 checkSingle 漫游进 learn → 落盘。
+ * 修 bug（2026-11-25 实测）：以前调 `helper.login()` 不带参数，helper 又没有 provider，
+ * vendor 拿不到 fingerPrint 直接抛 NO_CREDENTIAL（「no credential provided」），扫码成功也登不进去。
+ */
+export async function completeLoginFromIdSession(params: {
+  helper: Learn2018Helper;
+  existingUsername?: string | undefined;
+  fingerPrint: string;
+  fingerGenPrint: string;
+  fingerGenPrint3: string;
+  opts?: StateDirOptions | undefined;
+}): Promise<StoredSession> {
+  const { helper } = params;
+  try {
+    await helper.login(
+      undefined,
+      undefined,
+      params.fingerPrint,
+      params.fingerGenPrint,
+      params.fingerGenPrint3,
+    );
+    await helper.getSemesterIdList(); // 探活
+  } catch (err) {
+    throw err instanceof ThuError ? err : mapLoginError(err);
+  }
+
+  // 扫码流程不经过用户名输入；id 会话的 TSINGHUAUSERID cookie 就是学号（实测 10 位数字，与密码登录的用户名一致）
+  const username = usernameFromJar(helper.getCookieJar()) ?? params.existingUsername;
+  const session: StoredSession = {
+    version: 1,
+    ...(username ? { username } : {}),
+    fingerPrint: params.fingerPrint,
+    fingerGenPrint: params.fingerGenPrint,
+    fingerGenPrint3: params.fingerGenPrint3,
     learnJar: structuredClone(helper.getCookieJar()),
     updatedAt: new Date().toISOString(),
   };

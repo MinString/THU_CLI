@@ -92,6 +92,18 @@ export function isCheckFailure(r: CheckResponse): boolean {
  * 执行扫码登录。成功时 GET 回调 URL 建立登录态，返回回调 URL。
  * 之后的 learn 漫游由调用方（vendored login 的静默路径）完成。
  */
+/**
+ * 回调地址可能是相对路径（实测 2026-11-25 直接 fetch 报 Invalid URL）或带 HTML 实体，
+ * 统一解析成 id 域下的绝对地址。
+ */
+export function resolveCallbackUrl(raw: string): string {
+  const v = raw
+    .trim()
+    .replace(/^["']|["']$/g, "")
+    .replace(/&amp;/g, "&");
+  return new URL(v, `${ID_HOST_URL}/`).href;
+}
+
 export async function runSmrzLogin(opts: SmrzOptions): Promise<string> {
   const { fetch, log } = opts;
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
@@ -129,7 +141,8 @@ export async function runSmrzLogin(opts: SmrzOptions): Promise<string> {
   const bizSeq = qr.bizSeq;
 
   // 3. 终端渲染二维码
-  log("请使用「国家网络身份认证」APP 扫描二维码（4 分钟内有效）：");
+  // 实测 2026-11-25：二维码约 2 分 45 秒就失效（服务端返回「二维码已失效」），不是 4 分钟
+  log("请使用「国家网络身份认证」APP 扫描二维码（约 2 分钟内有效，请尽快确认）：");
   await opts.renderQr(qr.qrCode);
 
   // 4. 轮询
@@ -173,7 +186,7 @@ export async function runSmrzLogin(opts: SmrzOptions): Promise<string> {
       });
     }
     if (isCheckSuccess(r)) {
-      const callbackUrl = r.object as string;
+      const callbackUrl = resolveCallbackUrl(r.object as string);
       log("扫码认证成功，正在建立登录态…");
       await fetch(callbackUrl);
       return callbackUrl;
@@ -183,7 +196,7 @@ export async function runSmrzLogin(opts: SmrzOptions): Promise<string> {
 
   throw new ThuError({
     code: "AUTH_REQUIRED",
-    message: "扫码超时（4 分钟内未确认）。",
+    message: "扫码超时（未在有效期内确认）。",
     action: "ASK_USER_LOGIN",
     hint: "二维码已过期，请重新运行 `thu auth login` 获取新码。",
   });

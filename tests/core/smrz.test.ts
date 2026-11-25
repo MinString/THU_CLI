@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { resolveCallbackUrl } from "../../src/core/auth/smrz.js";
 import {
   extractSmrzParams,
   isCheckFailure,
@@ -184,5 +185,17 @@ describe("runSmrzLogin 协议", () => {
       code: "AUTH_REQUIRED",
       message: expect.stringContaining("超时"),
     });
+  });
+});
+
+describe("resolveCallbackUrl", () => {
+  it("相对路径补成 id 域绝对地址；绝对地址与实体原样还原", () => {
+    expect(resolveCallbackUrl("/do/off/ui/auth/login/smrz/callback?ticket=T&a=1")).toBe(
+      "https://id.tsinghua.edu.cn/do/off/ui/auth/login/smrz/callback?ticket=T&a=1",
+    );
+    expect(resolveCallbackUrl("do/x?t=1")).toBe("https://id.tsinghua.edu.cn/do/x?t=1");
+    expect(resolveCallbackUrl(' "https://id.tsinghua.edu.cn/a?x=1&amp;y=2" ')).toBe(
+      "https://id.tsinghua.edu.cn/a?x=1&y=2",
+    );
   });
 });
