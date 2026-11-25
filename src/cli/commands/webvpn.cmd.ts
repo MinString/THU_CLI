@@ -3,6 +3,7 @@ import { loadSession } from "../../core/auth/session-store.js";
 import { persistLearnJar, tryEstablishWebVpn } from "../../core/auth/helper-factory.js";
 import {
   ensureWebVpnSession,
+  fetchPortalScheduleHtmlViaWebVpn,
   fetchScheduleViaWebVpn,
   fromWebVpnUrl,
   probeWebVpnSession,
@@ -10,6 +11,7 @@ import {
 } from "../../core/auth/webvpn.js";
 import { InfoAdapter } from "../../core/adapters/info.adapter.js";
 import { Learn2018Helper } from "thu-learn-lib";
+import { extractPortalCells } from "../../core/auth/zhjw-roam.js";
 import { ThuError } from "../../core/errors.js";
 import { emitError, emitSuccess } from "../output.js";
 import { promptSecret, promptText } from "../prompt.js";
@@ -126,6 +128,19 @@ export function registerWebVpnCommands(program: Command): void {
             scheduleOk = text.trim().startsWith("m(") && text.includes("nq");
           } catch {
             scheduleOk = false;
+          }
+          // 免密会话里 jxmh JSON 拿不到（只认 App 入口），改看 portal3rd 课表页有没有格子
+          if (!scheduleOk) {
+            try {
+              const helper = new Learn2018Helper({ cookieJar: structuredClone(after.learnJar) });
+              const html = await fetchPortalScheduleHtmlViaWebVpn({
+                device: after,
+                fetch: (u, i) => helper.fetchWithSession(u, i),
+              });
+              scheduleOk = extractPortalCells(html).length > 0;
+            } catch {
+              scheduleOk = false;
+            }
           }
         }
 
