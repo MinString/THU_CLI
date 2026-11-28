@@ -23,7 +23,8 @@ const DEFAULT_PROBE_URL = "https://zhjw.cic.tsinghua.edu.cn/";
 /** 「在校内」结果缓存 5 分钟（规格要求）；「不在校内」只缓存 30 秒，免得网络恢复后还长时间绕 WebVPN。 */
 const PROBE_TTL_ON_MS = 5 * 60_000;
 const PROBE_TTL_OFF_MS = 30_000;
-const PROBE_TIMEOUT_MS = 2_000;
+/** 教务首页偶尔要 1–2 秒才响应（2026-11-28 实测 TLS 30ms、响应最慢 1.7s），2 秒超时会把校内误判成校外。 */
+const PROBE_TIMEOUT_MS = 4_000;
 
 export function getNetworkMode(): NetworkMode {
   // 配置优先；THU_NETWORK_MODE 只在未配置时生效（测试用，避免单测去探测真实网络）

@@ -12,7 +12,7 @@
   "scripts": {
     "sync:vendor": "bash scripts/sync-vendor.sh",
     "dev": "tsx src/cli/index.ts",
-    "build": "tsup src/cli/index.ts --format esm --dts --clean",
+    "build": "rm -rf dist/node && tsc -p tsconfig.build.json && touch dist/node/.built",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",

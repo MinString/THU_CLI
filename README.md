@@ -32,10 +32,12 @@
 ```bash
 git clone <repo> && cd THU_CLI
 npm install
+npm run build                               # 可选：预编译，每条命令启动快约 0.3 秒
 ln -sf "$(pwd)/bin/thu" ~/.local/bin/thu   # 之后在任意目录直接 `thu …`
 ```
 
-确认 `~/.local/bin` 在 `PATH` 里。不想装全局命令的话，在仓库里用 `./bin/thu …` 或 `npm run thu -- …` 也行。
+确认 `~/.local/bin` 在 `PATH` 里。`bin/thu` 优先跑 `dist/node` 里的编译产物；没 build、或改过 `src/` 还没重新 build 时，
+自动回退到 tsx 直接跑源码，所以不会跑到旧代码（`THU_FROM_SOURCE=1` 可强制走源码）。不想装全局命令的话，在仓库里用 `./bin/thu …` 或 `npm run thu -- …` 也行。
 
 ## 快速开始
 

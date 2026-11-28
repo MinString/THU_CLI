@@ -40,7 +40,7 @@
   - `unreachable` 是网络问题，**不是**过期，别叫人去重新登录；`authenticated` 只有两者都 `valid` 才为 `true`
 - 不需要登录：`life washer`、`net status`、`net probe`。
 - 到期提醒：`thu brief` 的 `library.urgent` 列出 7 天内到期或已逾期的书；单独查用 `life library loans --due-within N`。
-- 网络环境：`network_mode`（`auto` 默认 / `campus` / `webvpn`）。`auto` 会用 2 秒超时探测能否直连校内服务
+- 网络环境：`network_mode`（`auto` 默认 / `campus` / `webvpn`）。`auto` 会用 4 秒超时探测能否直连校内服务
   （「能」缓存 5 分钟，「不能」缓存 30 秒）。网络层失败时：连不上校内 → exit 4；校内通但该服务挂了 → exit 6（可重试）。
   `thu net probe` 查看当前判断。
 - 校外：课表 / 成绩 / 空教室自动走 WebVPN（信任设备时免密自动建会话，不用叫人输密码）；

@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
-# 项目根目录直接可用：./bin/thu <command>
-# 也支持全局：sudo ln -sf $(pwd)/bin/thu /usr/local/bin/thu
+# 项目根目录直接可用：./bin/thu <command>；全局：ln -sf "$(pwd)/bin/thu" ~/.local/bin/thu
+#
+# 优先跑 `npm run build` 编出来的 dist/node（启动约 0.2s）；没有编译产物、或 src/ 里有文件比产物新
+# （改过代码还没重新 build）时，回退到 tsx 直接跑源码（启动约 0.4–0.5s），保证永远跑的是最新代码。
 SOURCE="${BASH_SOURCE[0]}"
 while [ -L "$SOURCE" ]; do DIR0="$(cd -P "$(dirname "$SOURCE")" && pwd)"; SOURCE="$(readlink "$SOURCE")"; [[ $SOURCE != /* ]] && SOURCE="$DIR0/$SOURCE"; done
 DIR="$(cd -P "$(dirname "$SOURCE")/.." && pwd)"
+BUILT="$DIR/dist/node/.built"
+if [[ -f "$BUILT" && -f "$DIR/dist/node/cli/index.js" && -z "${THU_FROM_SOURCE:-}" ]] \
+  && [[ -z "$(find "$DIR/src" -newer "$BUILT" -print -quit 2>/dev/null)" ]]; then
+  exec node --enable-source-maps "$DIR/dist/node/cli/index.js" "$@"
+fi
 if [[ -f "$DIR/node_modules/tsx/dist/cli.mjs" ]]; then
   exec node "$DIR/node_modules/tsx/dist/cli.mjs" "$DIR/src/cli/index.ts" "$@"
 fi
-if [[ -f "$DIR/dist/index.js" ]]; then
-  exec node "$DIR/dist/index.js" "$@"
-fi
-echo "thu: 未找到运行入口。请在仓库根目录运行 npm install && npm run build。" >&2
+echo "thu: 未找到运行入口。请在仓库根目录运行 npm ci（可选 npm run build 加速启动）。" >&2
 exit 2

@@ -9,7 +9,7 @@ import type { Fetch } from "thu-learn-lib";
  *   2. GET /api/identity/identityVerification_for_login?mode=mode_Login&appId=…&seq=…
  *      → { success: true, qrCode: "<二维码内容>", bizSeq: "<流水号>" }
  *   3. 终端渲染二维码，用户用「国家网络身份认证」APP 扫码确认
- *   4. 每 2s POST /api/identity/check（最多 120 次，4 分钟）
+ *   4. 每 2s POST /api/identity/check（最多 120 次；二维码实测约 2 分 45 秒就失效）
  *      { bizSeq, singleLogin_SMRZ, fingerPrint, fingerGenPrint, fingerGenPrint3, deviceName }
  *      → { result: "success", msg, object }
  *        · msg === "认证失败，返回结果码" → 失败（object 为原因）
