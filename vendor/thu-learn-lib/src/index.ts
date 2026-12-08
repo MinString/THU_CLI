@@ -244,7 +244,9 @@ export class Learn2018Helper {
 
     const ticket = redirectUrl.split('=').slice(-1)[0];
 
-    const loginResponse = await this.#fetch(URLS.LEARN_AUTH_ROAM(ticket));
+    // 补丁 #9：学校把漫游路径 /b/ 改成了 /f/，优先直接跟随页面给出的跳转链接
+    const roamUrl = /^https:\/\/learn\.tsinghua\.edu\.cn\//.test(redirectUrl) ? redirectUrl : URLS.LEARN_AUTH_ROAM(ticket);
+    const loginResponse = await this.#fetch(roamUrl);
     if (loginResponse.ok !== true) throw new ApiError(FailReason.ERROR_ROAMING);
 
     await this.fetchCSRFToken();
@@ -268,6 +270,15 @@ export class Learn2018Helper {
     const loginHtml = await loginForm.text();
     if (loginHtml.includes(`$("#c_code").removeClass('hidden');`)) {
       throw new ApiError(FailReason.CAPTCHA_REQUIRED);
+    }
+    // 补丁 #8：passkey verify 已在 id 建立会话时，登录页直接返回 checkSingle 表单（无 SM2 公钥）
+    if (loginHtml.includes('checkSingle')) {
+      const f = new FormData();
+      f.append('i_rememberme', 'on');
+      f.append('fingerPrint', fingerPrint);
+      f.append('fingerGenPrint', fingerGenPrint ?? '');
+      await this.#finishIdLogin(await this.#fetch(URLS.ID_LOGIN_CHECK_SINGLE, { method: 'POST', body: f }));
+      return;
     }
     const sm2publicKey = $(loginHtml)('#sm2publicKey').text().trim();
     if (!sm2publicKey) throw new ApiError(FailReason.INVALID_RESPONSE, 'no sm2 public key on login page');

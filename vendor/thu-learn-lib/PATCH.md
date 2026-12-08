@@ -31,3 +31,7 @@ git clone --depth 1 https://github.com/Harry-Chen/thu-learn-lib.git /tmp/tll
 cd vendor/thu-learn-lib && npm install && npx tsdown
 cd ../.. && rm -rf node_modules/thu-learn-lib && npm install && npm run verify
 ```
+
+## 补丁 #8 / #9（2026-12-08）
+- #8 loginWithPasskey：verify 后登录页若已是 checkSingle 表单（无 SM2 公钥），改走 checkSingle 而非报 invalid response。
+- #9 finishIdLogin：学校把漫游路径 /b/j_spring_security_thauth_roaming_entry 改成 /f/…，旧路径 403。改为优先跟随页面锚点的 learn 链接，旧拼接仅作兜底。

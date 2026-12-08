@@ -549,7 +549,7 @@ var Learn2018Helper = class {
 		const redirectUrl = $(html)("a").attr("href");
 		if (!redirectUrl) throw new ApiError("could not fetch ticket from id.tsinghua.edu.cn");
 		const ticket = redirectUrl.split("=").slice(-1)[0];
-		if ((await this.#fetch(LEARN_AUTH_ROAM(ticket))).ok !== true) throw new ApiError("could not roam to learn.tsinghua.edu.cn");
+		if ((await this.#fetch(/^https:\/\/learn\.tsinghua\.edu\.cn\//.test(redirectUrl) ? redirectUrl : LEARN_AUTH_ROAM(ticket))).ok !== true) throw new ApiError("could not roam to learn.tsinghua.edu.cn");
 		await this.fetchCSRFToken();
 	}
 	/**
@@ -563,6 +563,17 @@ var Learn2018Helper = class {
 		} catch {}
 		const loginHtml = await (await this.#fetch(ID_LOGIN)).text();
 		if (loginHtml.includes(`$("#c_code").removeClass('hidden');`)) throw new ApiError("captcha required");
+		if (loginHtml.includes("checkSingle")) {
+			const f = new FormData();
+			f.append("i_rememberme", "on");
+			f.append("fingerPrint", fingerPrint);
+			f.append("fingerGenPrint", fingerGenPrint ?? "");
+			await this.#finishIdLogin(await this.#fetch(ID_LOGIN_CHECK_SINGLE, {
+				method: "POST",
+				body: f
+			}));
+			return;
+		}
 		const sm2publicKey = $(loginHtml)("#sm2publicKey").text().trim();
 		if (!sm2publicKey) throw new ApiError("invalid response", "no sm2 public key on login page");
 		const form = new FormData();
